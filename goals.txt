@@ -1,0 +1,3 @@
+ the app should be lightweight and perforant, andn be able to be closed entirely or into the system tray.
+ the app should have user readable error reporting in the ui itself.
+in the app the user  should be able to set different profiles (like the silent, smart and gaming mode that are already implemented by the project, but also make, set update and save multiple custom profiles

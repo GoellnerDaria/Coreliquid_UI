@@ -1,0 +1,16 @@
+# Qt-flavoured style: 4 spaces, 100 columns, attached braces except for
+# functions and classes. Run: clang-format -i $(git ls-files '*.cpp' '*.h')
+BasedOnStyle: WebKit
+Language: Cpp
+Standard: c++20
+ColumnLimit: 100
+IndentWidth: 4
+TabWidth: 4
+UseTab: Never
+AccessModifierOffset: -4
+AllowShortFunctionsOnASingleLine: Inline
+BreakBeforeBraces: Stroustrup
+PointerAlignment: Right
+SortIncludes: CaseSensitive
+IncludeBlocks: Preserve
+SpaceAfterTemplateKeyword: false

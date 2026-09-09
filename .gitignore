@@ -1,0 +1,55 @@
+# --- Build output -----------------------------------------------------------
+/build/
+/build-*/
+/out/
+cmake-build-*/
+CMakeUserPresets.json
+compile_commands.json
+.cache/
+install/
+
+# --- CMake leftovers (in-source configure accidents) ------------------------
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+CTestTestfile.cmake
+Testing/
+*.cmake.stamp
+
+# --- Qt generated -----------------------------------------------------------
+moc_*.cpp
+moc_*.h
+qrc_*.cpp
+ui_*.h
+*.moc
+*.qmlc
+*.jsc
+.qmake.stash
+*.qm
+
+# --- Editors / IDEs ---------------------------------------------------------
+.idea/
+.vscode/
+.vs/
+*.user
+*.user.*
+*.autosave
+*.kdev4/
+.clangd/
+.ccls-cache/
+
+# --- Toolchain / OS ---------------------------------------------------------
+*.o
+*.a
+*.so
+*.so.*
+*.gcda
+*.gcno
+core
+vgcore.*
+perf.data*
+.DS_Store
+
+# --- Local runtime scratch --------------------------------------------------
+*.log
+/tools/*.sock

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=CoreLiquid
+GenericName=AIO cooling control
+Comment=Control the MSI MEG CoreLiquid cooling mode
+Exec=coreliquid-ui
+Icon=coreliquid
+Terminal=false
+Categories=System;Settings;HardwareSettings;
+Keywords=cooling;fan;aio;watercooling;temperature;
+StartupNotify=true
