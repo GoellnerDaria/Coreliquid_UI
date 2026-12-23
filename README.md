@@ -3,9 +3,12 @@
 Qt 6 front-end for the `coreliquid_driver` daemon that drives an
 MSI MEG CoreLiquid S360 AIO.
 
-**Status: scaffold.** The build, the tooling and the project layout are in
-place; the application itself is not implemented yet. `src/ui/MainWindow.cpp`
-is a placeholder window.
+A tray application showing live temperature and fan speeds, switching between
+the cooler's built-in modes and saved custom fan curves, and explaining in the
+window itself whatever is wrong with the driver.
+
+Custom curves need a driver built with curve support. Without it the built-in
+modes still work and the window says why curves are unavailable.
 
 ---
 
@@ -41,32 +44,30 @@ CMakePresets.json     debug / release / relwithdebinfo presets (CLion reads thes
 build.sh              configure + build + test + run wrapper
 dependency.sh         installs system packages, checks group + service state
 src/
-  main.cpp            QApplication bootstrap
+  main.cpp            wires everything together
   core/               no widgets, unit-testable
-    Protocol.h/.cpp   modes, socket path, timeouts - the protocol vocabulary
+    Protocol          modes, socket path, timeouts, answer parsers
+    Curve             fan curves and their limits
+    DriverClient      one QLocalSocket request per connection, through a single queue
+    DriverState       polls STATUS, learns CAPS, works out health
+    Diagnostics       socket failure -> what is wrong and how to fix it
+    ServiceControl    systemd over D-Bus, so polkit prompts correctly
+    ProfileStore      built-in and custom profiles, in QSettings
+    ProfileController applies profiles, keeps "active" honest
+    SingleInstance    a second launch shows the first window
+    Autostart         the start-at-login entry
   ui/
-    MainWindow.h/.cpp placeholder window
-tests/
-  tst_protocol.cpp    QtTest example; one executable per test file
+    MainWindow        readings, profile list, curve editor
+    CurveChart        one draggable curve
+    ErrorBanner       the problem, the fix, the Start/Restart buttons
+    TrayController    tray icon, quick switch, notifications
+tests/                QtTest; one executable per test file
 tools/
   mock_daemon.py      fake daemon speaking the real protocol
 resources/            icon, .qrc, .desktop entry
 interface.md          THE protocol reference - read it before writing a client
 goals.txt             what this app is for
 ```
-
-## Where things go
-
-The pieces that still need writing, and the layer each belongs to:
-
-| Component | Home | Job |
-| --- | --- | --- |
-| `DriverClient` | `src/core/` | one `QLocalSocket` request per connection, off the UI thread, requests serialized through a single queue |
-| `DriverState` | `src/core/` | poll `STATUS` every 2 s, expose mode/temp/health as signals, back off while the daemon is down |
-| `Profile` / `ProfileStore` | `src/core/` | named presets, persisted with `QSettings` under `coreliquid/coreliquid-ui` |
-| `ServiceControl` | `src/core/` | read-only `systemctl is-active`; start/restart via systemd's D-Bus API so polkit prompts correctly |
-| `MainWindow` | `src/ui/` | mode selector, live temperature, profile editor, inline error banner |
-| `TrayController` | `src/ui/` | `QSystemTrayIcon`, close-to-tray vs. quit, quick mode switch |
 
 Keep `core/` free of widgets — that is what makes it testable without a display.
 
@@ -80,15 +81,16 @@ design rather than just the code:
   a session open, never open concurrent connections.
 - **No push channel.** Live temperature means polling `STATUS` every 1–2 s.
   Polling faster gains nothing — the daemon only reads the sensor every 2 s.
-- **Do socket I/O off the UI thread.** `connect()` can block for the full 2 s
-  timeout.
+- **Never block the UI thread on the socket.** `QLocalSocket` is used
+  asynchronously, so no worker thread is needed.
 - **`temp=0` means "no reading yet"**, not 0 °C. Render it as "—".
 - **`OK` means "sent", not "applied".** Reconcile optimistic mode switches
   against the next `STATUS`; the daemon is authoritative.
-- **Mode 3 (Customize) is rejected by the driver.** Hide it or disable it with
-  a reason; validate before sending.
-- **The daemon does not persist the mode.** A restart reverts to the `-M` value
-  in the unit file, so the UI re-applies the user's choice at startup.
+- **Mode 3 (Customize) depends on the driver.** `curves=1` in `CAPS` is what
+  enables the curve editor; validate before sending.
+- **The daemon is authoritative.** One with `persist=1` keeps its own mode; only
+  a daemon without it gets the user's choice re-applied when it comes back. A
+  change made outside the app is shown, never fought.
 - **Failure modes are distinct UI states**, each with a different fix:
   not running (`ENOENT`) / not permitted (`EACCES`) / stale socket
   (`ECONNREFUSED`) / not responding (timeout). The "added to the group but not
@@ -98,22 +100,12 @@ design rather than just the code:
 
 ## Profiles
 
-`goals.txt` asks for custom profiles alongside the built-in Silent / Smart /
-Game modes. Worth knowing before designing that screen: **the temperature→speed
-curves live in the AIO firmware**, the driver exposes no per-fan or per-RPM
-control, and mode 3 (Customize) is rejected. A custom profile therefore cannot
-be a custom curve.
+The five built-in profiles are the firmware modes and can't be changed. A custom
+profile holds three curves of seven points: radiator fans, waterblock fan, pump.
+Edits are saved as you make them and reach the cooler when you press Apply.
 
-What a profile can be, entirely on the UI side:
-
-- a name and icon,
-- one of the five settable modes,
-- optionally rules the UI enforces itself — apply this profile at login, on AC
-  power, or above a temperature threshold, by polling `STATUS` and sending
-  `MODE n` when a rule fires.
-
-Anything beyond that needs a new command in the driver's `control_execute()`
-(`interface.md` section 12).
+The limits (pump at least 60 %, fans at least 20 %, 100 % by 85 °C) are enforced
+by the daemon for every client, and by the editor so a bad curve can't be drawn.
 
 ## Developing without the hardware
 
@@ -124,7 +116,8 @@ CORELIQUID_SOCKET=/tmp/coreliquid-mock.sock ./build/debug/src/coreliquid-ui
 
 `./build.sh --run --mock` does both. The mock reproduces the quirks that matter:
 one command per connection, the 200 ms read timeout, `temp=0` before the first
-read, mode 3 rejected. To exercise the error paths: kill it (→ `ENOENT`),
+read, the curve limits. `--old` acts like a daemon without `CAPS`, `--no-curves`
+like one built without curve support. To exercise the error paths: kill it (→ `ENOENT`),
 `chmod 000` the socket (→ `EACCES`), or `touch` a plain file at the path
 (→ `ECONNREFUSED`).
 

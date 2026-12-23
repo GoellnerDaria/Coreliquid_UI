@@ -29,6 +29,65 @@ private slots:
         QCOMPARE(modeCommand(Mode::Silent), QStringLiteral("MODE 0"));
     }
 
+    void statusParsesKnownFields()
+    {
+        const auto status = parseStatus(QStringLiteral("OK mode=5 temp=42"));
+        QVERIFY(status);
+        QCOMPARE(status->mode, Mode::Smart);
+        QCOMPARE(status->temperature, 42);
+        QVERIFY(!status->speeds);
+    }
+
+    void statusTreatsZeroAsNoReading()
+    {
+        QVERIFY(!parseStatus(QStringLiteral("OK mode=2 temp=0"))->temperature);
+    }
+
+    void statusToleratesAddedAndReorderedFields()
+    {
+        const auto status = parseStatus(
+            QStringLiteral("OK future=9 temp=50 mode=1 pump=1694 fan1=1 fan2=2 fan3=3 wbfan=589"));
+        QVERIFY(status);
+        QCOMPARE(status->mode, Mode::Balance);
+        QVERIFY(status->speeds);
+        QCOMPARE(status->speeds->pump, 1694);
+        QCOMPARE(status->speeds->waterblock, 589);
+    }
+
+    void statusDoesNotConfuseSimilarKeys()
+    {
+        const auto status = parseStatus(QStringLiteral("OK submode=4 mode=1 temp=30"));
+        QVERIFY(status);
+        QCOMPARE(status->mode, Mode::Balance);
+    }
+
+    void statusRejectsBadAnswers()
+    {
+        QVERIFY(!parseStatus(QStringLiteral("ERR nope")));
+        QVERIFY(!parseStatus(QStringLiteral("OK temp=30")));
+        QVERIFY(!parseStatus(QStringLiteral("OK mode=9 temp=30")));
+    }
+
+    void capsFromOldDaemonMeansVersionOne()
+    {
+        const DriverCaps caps = parseCaps(QStringLiteral("ERR unknown command"));
+        QCOMPARE(caps.version, 1);
+        QCOMPARE(caps.modes, settableModes());
+        QVERIFY(!caps.persist);
+        QVERIFY(!caps.curves);
+    }
+
+    void capsParsesFlagsAndModes()
+    {
+        const DriverCaps caps =
+            parseCaps(QStringLiteral("OK version=3 modes=0,1,2,3,4,5 persist=1 curves=1 rpm=0"));
+        QCOMPARE(caps.version, 3);
+        QVERIFY(caps.modes.contains(Mode::Customize));
+        QVERIFY(caps.persist);
+        QVERIFY(caps.curves);
+        QVERIFY(!caps.rpm);
+    }
+
     void socketPathHonoursEnvironment()
     {
         qputenv(kSocketPathEnvVar, "/tmp/coreliquid-mock.sock");

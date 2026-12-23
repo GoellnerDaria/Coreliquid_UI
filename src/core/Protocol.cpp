@@ -1,0 +1,108 @@
+#include "core/Protocol.h"
+
+#include <QByteArray>
+#include <QCoreApplication>
+#include <QRegularExpression>
+
+namespace coreliquid {
+
+namespace {
+
+std::optional<int> intField(const QString &answer, const QString &key)
+{
+    const QRegularExpression field(QStringLiteral("(?:^|\\s)%1=(-?\\d+)").arg(key));
+    const QRegularExpressionMatch match = field.match(answer);
+    if (!match.hasMatch())
+        return std::nullopt;
+    return match.captured(1).toInt();
+}
+
+bool isKnownMode(int value)
+{
+    return value >= static_cast<int>(Mode::Silent) && value <= static_cast<int>(Mode::Smart);
+}
+
+}  // namespace
+
+std::optional<DriverStatus> parseStatus(const QString &answer)
+{
+    const std::optional<int> mode = intField(answer, QStringLiteral("mode"));
+    if (!answer.startsWith(QLatin1String("OK")) || !mode || !isKnownMode(*mode))
+        return std::nullopt;
+
+    DriverStatus status;
+    status.mode = static_cast<Mode>(*mode);
+    // interface.md section 4: temp=0 means no reading yet, not 0 degrees
+    const std::optional<int> temperature = intField(answer, QStringLiteral("temp"));
+    if (temperature && *temperature != 0)
+        status.temperature = temperature;
+
+    const std::optional<int> pump = intField(answer, QStringLiteral("pump"));
+    const std::optional<int> fan1 = intField(answer, QStringLiteral("fan1"));
+    const std::optional<int> fan2 = intField(answer, QStringLiteral("fan2"));
+    const std::optional<int> fan3 = intField(answer, QStringLiteral("fan3"));
+    const std::optional<int> waterblock = intField(answer, QStringLiteral("wbfan"));
+    if (pump && fan1 && fan2 && fan3 && waterblock)
+        status.speeds = FanSpeeds{*pump, *fan1, *fan2, *fan3, *waterblock};
+    return status;
+}
+
+DriverCaps parseCaps(const QString &answer)
+{
+    DriverCaps caps;
+    if (!answer.startsWith(QLatin1String("OK")))
+        return caps;
+
+    caps.version = intField(answer, QStringLiteral("version")).value_or(caps.version);
+    caps.persist = intField(answer, QStringLiteral("persist")).value_or(0) != 0;
+    caps.curves = intField(answer, QStringLiteral("curves")).value_or(0) != 0;
+    caps.rpm = intField(answer, QStringLiteral("rpm")).value_or(0) != 0;
+
+    static const QRegularExpression modesField(QStringLiteral("(?:^|\\s)modes=([\\d,]+)"));
+    const QRegularExpressionMatch match = modesField.match(answer);
+    if (match.hasMatch()) {
+        caps.modes.clear();
+        for (const QString &value : match.captured(1).split(QLatin1Char(','), Qt::SkipEmptyParts)) {
+            if (isKnownMode(value.toInt()))
+                caps.modes.append(static_cast<Mode>(value.toInt()));
+        }
+    }
+    return caps;
+}
+
+QVector<Mode> settableModes()
+{
+    return {Mode::Silent, Mode::Balance, Mode::Game, Mode::Default, Mode::Smart};
+}
+
+bool isSettable(Mode mode)
+{
+    return settableModes().contains(mode);
+}
+
+QString modeName(Mode mode)
+{
+    switch (mode) {
+    case Mode::Silent:    return QCoreApplication::translate("Mode", "Silent");
+    case Mode::Balance:   return QCoreApplication::translate("Mode", "Balance");
+    case Mode::Game:      return QCoreApplication::translate("Mode", "Game");
+    case Mode::Customize: return QCoreApplication::translate("Mode", "Customize");
+    case Mode::Default:   return QCoreApplication::translate("Mode", "Default");
+    case Mode::Smart:     return QCoreApplication::translate("Mode", "Smart");
+    }
+    return QCoreApplication::translate("Mode", "Mode %1").arg(static_cast<int>(mode));
+}
+
+QString modeCommand(Mode mode)
+{
+    return QStringLiteral("MODE %1").arg(static_cast<int>(mode));
+}
+
+QString socketPath()
+{
+    const QByteArray fromEnv = qgetenv(kSocketPathEnvVar);
+    return fromEnv.isEmpty() ? QString::fromLatin1(kDefaultSocketPath)
+                             : QString::fromLocal8Bit(fromEnv);
+}
+
+}  // namespace coreliquid

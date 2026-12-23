@@ -51,10 +51,10 @@ sudo usermod -aG coreliquid $USER
 ```
 
 If the group does not exist **when the daemon starts**, it logs
-`No coreliquid group, control socket restricted to root` and the socket stays
-root-only. Creating the group afterwards does not fix a running daemon; it must
-be restarted. A UI running as a normal user will otherwise never connect, so
-detect this case and print the fix rather than a generic error.
+`No coreliquid group, control socket restricted to root`. A daemon with `CAPS`
+looks for the group again every 30 s and on `systemctl reload`; an older one
+must be restarted. Detect this case and print the fix rather than a generic
+error.
 
 Checking membership from the UI, without connecting:
 
@@ -86,7 +86,8 @@ sudo systemctl enable --now my_msi_driver.service
 
 `RuntimeDirectory=coreliquid` in the unit makes systemd create `/run/coreliquid`
 at start and remove it at stop. The daemon also `mkdir`s it itself, so it works
-when launched by hand as root.
+when launched by hand as root. Units installed before this line was added to the
+repository don't have it: reinstall the unit to get it.
 
 ---
 
@@ -168,6 +169,15 @@ Liveness check. Use it to tell "socket file exists but nothing is listening"
 Parse permissively — match `mode=(\d+)` and `temp=(-?\d+)` rather than splitting
 on fixed positions, so added fields don't break your client.
 
+Once the AIO has answered a speed request, the answer also carries RPM readings:
+
+```
+← OK mode=5 temp=42 pump=1694 fan1=1180 fan2=1176 fan3=1181 wbfan=589
+```
+
+The fields are left out entirely while no reading is available. `pump=0` is a
+real reading and means the pump is stopped.
+
 The value is refreshed every 2 seconds by the daemon's own loop. Polling faster
 gains you nothing; **1–2 s is the right UI cadence**.
 
@@ -187,9 +197,10 @@ gains you nothing; **1–2 s is the right UI cadence**.
 ← ERR unknown command
 ```
 
-Applies the cooling mode immediately (HID reports `0x40` then `0x41`) and
-updates the value reported by `STATUS`. Accepted values: `0, 1, 2, 4, 5`.
-`3` (CUSTOMIZE) and anything outside `0–5` are rejected.
+Applies the cooling mode immediately (HID reports `0x40` then `0x41`), updates
+the value reported by `STATUS` and persists it. Accepted values: `0, 1, 2, 4, 5`,
+plus `3` (CUSTOMIZE) when `CAPS` says `curves=1` and all five zones have a curve
+(otherwise `ERR no curve configured`). Anything else is rejected.
 
 The parser is `sscanf(cmd, "MODE %d")`, so:
 
@@ -210,6 +221,44 @@ recognise them, not so you rely on them.
 checked, so an unplugged or wedged AIO still answers `OK`. Reconcile against the
 next `STATUS` and, if it matters, against whether the service is still alive.
 
+### `CAPS`
+
+```
+→ CAPS
+← OK version=3 modes=0,1,2,4,5 persist=1 curves=0 rpm=1
+```
+
+What this daemon supports. `version` goes up when the command set changes.
+`curves=1` is what enables a curve editor, and `rpm=1` means speed readings are
+currently arriving. A daemon that answers `ERR unknown command` predates this
+command: treat it as version 1, mode switching only, nothing persisted.
+
+### `CURVE <zone> <t1>:<d1> … <t7>:<d7>`
+
+```
+→ CURVE 4 30:60 40:70 50:75 60:85 70:100 75:100 80:100
+← OK
+```
+
+Stores a curve of exactly seven temperature:duty points. It is persisted, and
+takes effect on the next `MODE 3`. Zones are `0`–`2` radiator fans, `3` waterblock
+fan, `4` pump. The daemon enforces: temperatures strictly ascending within 0–100,
+pump at least 60 %, fans at least 20 %, and a last point of 100 % at 85 °C or
+below. Answers: `ERR bad zone [n]`, `ERR bad curve <reason>`, and
+`ERR curves unsupported` from a daemon built without curves.
+
+To apply a profile send all five `CURVE` commands, then `MODE 3`. Stop at the
+first refusal and don't send `MODE 3`.
+
+### `GETCURVE <zone>`
+
+```
+→ GETCURVE 4
+← OK zone=4 curve=30:60,40:70,50:75,60:85,70:100,75:100,80:100
+```
+
+`ERR no curve configured` until that zone has one.
+
 ### Anything else
 
 ```
@@ -222,9 +271,13 @@ next `STATUS` and, if it matters, against whether the service is still alive.
 ```
 answer   = "OK" [ SP data ] LF
          | "ERR" SP reason LF
-data     = "mode=" 1*DIGIT SP "temp=" 1*DIGIT       ; STATUS only
+data     = *( key "=" value SP )                    ; STATUS, CAPS, GETCURVE
 reason   = "unsupported mode " [ "-" ] 1*DIGIT
          | "unknown command"
+         | "no curve configured"
+         | "curves unsupported"
+         | "bad zone" [ SP [ "-" ] 1*DIGIT ]
+         | "bad curve " text
 ```
 
 Treat any line starting with `OK` as success and anything else as failure. Do
@@ -239,7 +292,7 @@ not hard-code the reason strings beyond showing them to the user.
 | 0 | SILENT | quietest curve |
 | 1 | BALANCE | |
 | 2 | GAME | |
-| 3 | CUSTOMIZE | **rejected by the driver** — hide it, or show it disabled |
+| 3 | CUSTOMIZE | only with `curves=1` in `CAPS`, otherwise rejected |
 | 4 | DEFAULT | constant speed |
 | 5 | SMART | default of the shipped service unit |
 
@@ -247,8 +300,14 @@ The temperature→speed curves for SILENT, BALANCE and GAME are MSI's, reproduce
 in `pictures/silent.png`, `pictures/balance.png` and `pictures/game.png`. They
 make good tooltips or a detail panel.
 
-The curves live in the AIO firmware, not in the driver, so the UI can neither
-read nor edit them. There is no per-fan or per-RPM control in this protocol.
+Those curves live in the AIO firmware, so the UI can neither read nor edit them.
+Custom curves are a separate set, sent through `CURVE`.
+
+Wire format of custom curves: report `0xD0 0x40` carries duties and `0xD0 0x41`
+temperatures, in five 8-byte blocks (mode, then seven values) starting at byte 2.
+The AIO only picks a duty when given a temperature (`0xD0 0x85`). Speeds come
+from `0xD0 0x31`. This is taken from liquidctl's MPG K360 driver and needs
+confirming on the S360; the steps are in the driver's README.
 
 ---
 
@@ -263,22 +322,20 @@ Map each of these to a distinct UI state — they need different user actions.
 | `ECONNREFUSED` | socket file left behind, no listener | daemon was killed; suggest restarting the service |
 | connect/read timeout | daemon wedged, or backlog full | "not responding"; stop polling, back off |
 | EOF with no data | your command arrived later than 200 ms after connect, or was empty | client bug — send the command in one write straight after connect |
-| `ERR unsupported mode n` | mode 3, or out of range | should not reach the daemon; validate in the UI |
+| `ERR unsupported mode n` | mode 3 without curve support, or out of range | should not reach the daemon; validate in the UI |
 | socket disappears while running | service stopped, or daemon exited on its own (below) | fall back to the "not running" state, retry periodically |
 
-**Stale sockets are real.** Only `SIGTERM` is handled (and shutdown takes up to
-2 s, until the current sleep ends). A daemon killed with `SIGINT` (Ctrl-C when
-run by hand), `SIGHUP` or `SIGKILL` leaves the socket file behind, and clients
+**Stale sockets are real.** Only `SIGTERM` stops the daemon cleanly (and shutdown
+takes up to 2 s, until the current sleep ends). A daemon killed with `SIGINT`
+(Ctrl-C when run by hand) or `SIGKILL` leaves the socket file behind, and clients
 then get `ECONNREFUSED` instead of `ENOENT`. Under systemd this window is short:
 `RuntimeDirectory=` removes the directory on stop and `Restart=on-failure`
 brings the daemon back.
 
 **The daemon can exit by itself.** Its main loop only starts if libsensors
 exposes a `coretemp` or `k10temp` chip with a `temp1` input. On a machine where
-it doesn't, the daemon sets the mode, finds no sensor, unlinks the socket and
-exits — your UI sees a successful start followed by `ENOENT`. If
-`systemctl is-active` reports the service inactive right after starting it,
-surface "no supported CPU temperature sensor found".
+it doesn't, the daemon logs why and exits with status 1, so the unit shows as
+failed. An older daemon exits with status 0, so the unit just goes inactive.
 
 ---
 
@@ -549,34 +606,25 @@ Start/stop/restart requires authorization. Options, best first:
 3. **Don't.** A UI that reports "the service is not running, run
    `sudo systemctl start my_msi_driver`" is a perfectly reasonable v1.
 
-Do **not** use `systemctl reload`: the unit's `ExecReload` sends `SIGHUP`, which
-the daemon does not handle, so it dies (and leaves a stale socket behind, until
-`Restart=on-failure` brings it back). `restart` is the only safe form.
+`systemctl reload` is safe on a daemon with `CAPS`: it re-reads the saved mode
+and retries the group handover, with the same PID and socket. An older daemon
+dies from it, so use `restart` there.
 
 ### 11.2 Persisting the mode
 
-**A mode set over the socket is not persisted.** It lives in the daemon's
-memory; on restart the daemon reverts to the `-M` value in
-`ExecStart=/…/my_msi_driver -M 5 startd`.
+A daemon with `persist=1` in `CAPS` writes any mode set over the socket to
+`/var/lib/coreliquid/mode` and restores it at startup. `-M` is only the fallback
+used when that file is missing or invalid.
 
-Two ways to make a UI's choice stick:
-
-- **Re-apply on login** (recommended, no root): store the choice in the UI's own
-  config and send `MODE n` at startup / from an autostart entry, retrying while
-  the socket is not there yet.
-- **Edit the unit** (needs root): rewrite the `-M` argument. Prefer a drop-in
-  over editing the shipped file —
-  `/etc/systemd/system/my_msi_driver.service.d/mode.conf` with an empty
-  `ExecStart=` line followed by the new one — then `daemon-reload` + `restart`.
-  This restarts the daemon, so the socket disappears for a moment and your
-  reconnect logic must cope.
+A daemon without `CAPS` keeps the mode in memory only, so on restart it reverts
+to its `-M` value. A UI has to re-apply its choice whenever such a daemon
+reappears.
 
 ### 11.3 Not available at all
 
-No fan/pump RPM readback, no custom curves (mode 3 is rejected), no display or
-RGB control, no per-fan control, no event/subscription push, no protocol
-version or capability query, and no authentication beyond Unix file permissions.
-Any client that can reach the socket can change the mode.
+No display or RGB control, no event/subscription push, and no authentication
+beyond Unix file permissions. Any client that can reach the socket can change
+the mode.
 
 ---
 
@@ -604,59 +652,9 @@ existing clients keep working, and keep answers on one line under 256 bytes.
 
 ## 13. Developing without the hardware
 
-This mock speaks the exact protocol, including one-command-per-connection and
-the 200 ms read timeout.
-
-```python
-#!/usr/bin/env python3
-"""Fake coreliquid daemon. Run: python3 mock_daemon.py [socket_path]"""
-import os, random, re, socket, sys, threading, time
-
-PATH = sys.argv[1] if len(sys.argv) > 1 else "/tmp/coreliquid-mock.sock"
-state = {"mode": 5, "temp": 0}
-
-def sensors():
-    while True:                      # the real daemon updates every 2 s
-        state["temp"] = random.randint(35, 75)
-        time.sleep(2)
-
-def execute(cmd):
-    m = re.fullmatch(r"MODE\s*([+-]?\d+).*", cmd)   # sscanf: separator may be empty
-    if m:
-        mode = int(m.group(1))
-        if mode < 0 or mode > 5 or mode == 3:
-            return f"ERR unsupported mode {mode}\n"
-        state["mode"] = mode
-        return "OK\n"
-    if cmd == "STATUS":
-        return "OK mode={mode} temp={temp}\n".format(**state)
-    if cmd == "PING":
-        return "OK\n"
-    return "ERR unknown command\n"
-
-if os.path.exists(PATH):
-    os.unlink(PATH)
-srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-srv.bind(PATH)
-os.chmod(PATH, 0o660)
-srv.listen(4)
-threading.Thread(target=sensors, daemon=True).start()
-print(f"mock daemon listening on {PATH}")
-try:
-    while True:
-        conn, _ = srv.accept()
-        conn.settimeout(0.2)
-        try:
-            data = conn.recv(255)
-            if data:
-                cmd = data.decode("ascii", "replace").split("\n")[0].split("\r")[0]
-                conn.sendall(execute(cmd).encode())
-        except socket.timeout:
-            pass
-        conn.close()
-finally:
-    os.unlink(PATH)
-```
+`tools/mock_daemon.py` speaks the exact protocol, including one-command-per-connection,
+the 200 ms read timeout and the curve limits. Run it with `--old` to act like a
+daemon without `CAPS`, or `--no-curves` for one built without curve support.
 
 Point your client at `/tmp/coreliquid-mock.sock` — make the path a constructor
 argument or an env var (`CORELIQUID_SOCKET`) so switching between mock and real
@@ -669,7 +667,7 @@ To exercise the error paths: kill the mock (→ `ENOENT`), `chmod 000` the socke
 
 ## 14. UI checklist
 
-- [ ] Five selectable modes; mode 3 absent, or disabled with a reason.
+- [ ] Five selectable modes; mode 3 only through a custom profile, when `CAPS` allows it.
 - [ ] Live temperature from `STATUS`, polled every 1–2 s, on a worker thread.
 - [ ] `temp=0` rendered as "—" (no reading yet), not as 0 °C.
 - [ ] Optimistic mode switch, reconciled against the next `STATUS` — the daemon
@@ -681,5 +679,4 @@ To exercise the error paths: kill the mock (→ `ENOENT`), `chmod 000` the socke
 - [ ] Requests serialized through one queue; never concurrent connections.
 - [ ] Socket path configurable, for the mock and for non-standard installs.
 - [ ] Curve pictures from `pictures/` as tooltips or a detail panel.
-- [ ] Optional: re-apply the saved mode at login, since the daemon does not
-      persist it.
+- [ ] Re-apply the saved mode when a daemon without `persist=1` reappears.

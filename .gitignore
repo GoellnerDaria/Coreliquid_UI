@@ -45,7 +45,8 @@ ui_*.h
 *.so.*
 *.gcda
 *.gcno
-core
+/core
+core.[0-9]*
 vgcore.*
 perf.data*
 .DS_Store

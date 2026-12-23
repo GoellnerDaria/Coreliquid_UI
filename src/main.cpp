@@ -1,7 +1,18 @@
+#include "core/DriverClient.h"
+#include "core/DriverState.h"
+#include "core/ProfileController.h"
+#include "core/ProfileStore.h"
+#include "core/ServiceControl.h"
+#include "core/SingleInstance.h"
 #include "ui/MainWindow.h"
+#include "ui/TrayController.h"
 
 #include <QApplication>
+#include <QCommandLineParser>
 #include <QIcon>
+#include <QSystemTrayIcon>
+
+using namespace coreliquid;
 
 int main(int argc, char *argv[])
 {
@@ -12,9 +23,40 @@ int main(int argc, char *argv[])
     QCoreApplication::setApplicationVersion(QStringLiteral(CORELIQUID_UI_VERSION));
     QGuiApplication::setDesktopFileName(QStringLiteral("coreliquid-ui"));
     QGuiApplication::setWindowIcon(QIcon(QStringLiteral(":/icons/coreliquid.svg")));
+    // The tray keeps the app alive; MainWindow quits explicitly when it should
+    QApplication::setQuitOnLastWindowClosed(false);
 
-    coreliquid::MainWindow window;
-    window.show();
+    QCommandLineParser parser;
+    parser.addHelpOption();
+    parser.addVersionOption();
+    const QCommandLineOption minimized(
+        QStringLiteral("minimized"), QCoreApplication::translate("main", "Start in the tray."));
+    parser.addOption(minimized);
+    parser.process(app);
 
+    SingleInstance instance(defaultInstanceName());
+    if (!instance.claim())
+        return 0;
+
+    DriverClient client;
+    DriverState driver(&client);
+    ServiceControl service;
+    ProfileStore store;
+    ProfileController controller(&driver, &store);
+
+    QObject::connect(&driver, &DriverState::pollFailed, &service, &ServiceControl::refresh);
+    QObject::connect(
+        &service, &ServiceControl::unitStateChanged, &driver, &DriverState::setUnitState);
+
+    MainWindow window(&driver, &service, &store, &controller);
+    TrayController tray(&driver, &store, &controller);
+    QObject::connect(
+        &tray, &TrayController::showWindowRequested, &window, &MainWindow::showAndRaise);
+    QObject::connect(&instance, &SingleInstance::showRequested, &window, &MainWindow::showAndRaise);
+
+    if (!parser.isSet(minimized) || !QSystemTrayIcon::isSystemTrayAvailable())
+        window.show();
+
+    driver.start();
     return app.exec();
 }

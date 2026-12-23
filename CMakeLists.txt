@@ -31,9 +31,10 @@ target_compile_options(coreliquid_warnings INTERFACE
 # ---------------------------------------------------------------------------
 # Network       -> QLocalSocket, the transport to /run/coreliquid/control.sock
 # Widgets       -> the UI itself, and QSystemTrayIcon
+# DBus          -> asking systemd to start or restart the driver service
 # Test          -> the unit tests (optional)
 # LinguistTools -> translations (optional, no .ts files yet)
-find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Widgets Network)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Widgets Network DBus)
 find_package(Qt6 6.5 QUIET OPTIONAL_COMPONENTS Test LinguistTools)
 
 qt_standard_project_setup()          # AUTOMOC / AUTOUIC / AUTORCC + sane defaults

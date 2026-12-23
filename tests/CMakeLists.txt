@@ -1,4 +1,16 @@
-# One executable per test file; keep them GUI-less so CI needs no display.
-add_executable(tst_protocol tst_protocol.cpp)
-target_link_libraries(tst_protocol PRIVATE coreliquid_core Qt6::Test coreliquid_warnings)
-add_test(NAME protocol COMMAND tst_protocol)
+# One executable per test file.
+function(coreliquid_add_test name)
+    add_executable(tst_${name} tst_${name}.cpp)
+    target_link_libraries(tst_${name} PRIVATE ${ARGN} Qt6::Test coreliquid_warnings)
+    add_test(NAME ${name} COMMAND tst_${name})
+endfunction()
+
+coreliquid_add_test(protocol coreliquid_core)
+coreliquid_add_test(curve coreliquid_core)
+coreliquid_add_test(diagnostics coreliquid_core)
+coreliquid_add_test(profilestore coreliquid_core)
+coreliquid_add_test(driver coreliquid_core)
+
+# The only test that needs widgets; the offscreen platform means no display.
+coreliquid_add_test(ui coreliquid_widgets)
+set_tests_properties(ui PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)

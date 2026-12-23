@@ -1,14 +1,50 @@
 # ---------------------------------------------------------------------------
-# coreliquid_core - protocol vocabulary and (later) the daemon client.
+# coreliquid_core - the protocol, the daemon client and the profiles.
 # No widgets here, so it stays unit-testable without a display.
 # ---------------------------------------------------------------------------
 add_library(coreliquid_core STATIC
+        core/Autostart.cpp
+        core/Autostart.h
+        core/Curve.cpp
+        core/Curve.h
+        core/Diagnostics.cpp
+        core/Diagnostics.h
+        core/DriverClient.cpp
+        core/DriverClient.h
+        core/DriverState.cpp
+        core/DriverState.h
+        core/ProfileController.cpp
+        core/ProfileController.h
+        core/ProfileStore.cpp
+        core/ProfileStore.h
         core/Protocol.cpp
-        core/Protocol.h)
+        core/Protocol.h
+        core/ServiceControl.cpp
+        core/ServiceControl.h
+        core/SingleInstance.cpp
+        core/SingleInstance.h)
 
 target_include_directories(coreliquid_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(coreliquid_core
-        PUBLIC Qt6::Core Qt6::Network
+        PUBLIC Qt6::Core Qt6::Network Qt6::DBus
+        PRIVATE coreliquid_warnings)
+
+# ---------------------------------------------------------------------------
+# coreliquid_widgets - the windows, separate from main() so tests can use them
+# ---------------------------------------------------------------------------
+add_library(coreliquid_widgets STATIC
+        ui/CurveChart.cpp
+        ui/CurveChart.h
+        ui/ErrorBanner.cpp
+        ui/ErrorBanner.h
+        ui/MainWindow.cpp
+        ui/MainWindow.h
+        ui/TrayController.cpp
+        ui/TrayController.h)
+
+target_compile_definitions(coreliquid_widgets PRIVATE QT_NO_CAST_FROM_ASCII)
+target_link_libraries(coreliquid_widgets
+        PUBLIC coreliquid_core Qt6::Widgets
         PRIVATE coreliquid_warnings)
 
 # ---------------------------------------------------------------------------
@@ -16,8 +52,6 @@ target_link_libraries(coreliquid_core
 # ---------------------------------------------------------------------------
 qt_add_executable(coreliquid-ui
         main.cpp
-        ui/MainWindow.cpp
-        ui/MainWindow.h
         ${CMAKE_SOURCE_DIR}/resources/coreliquid.qrc)
 
 target_compile_definitions(coreliquid-ui PRIVATE
@@ -26,6 +60,5 @@ target_compile_definitions(coreliquid-ui PRIVATE
         $<$<NOT:$<CONFIG:Debug>>:QT_NO_DEBUG_OUTPUT>)
 
 target_link_libraries(coreliquid-ui PRIVATE
-        coreliquid_core
-        Qt6::Widgets
+        coreliquid_widgets
         coreliquid_warnings)
