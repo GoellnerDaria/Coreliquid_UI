@@ -66,6 +66,11 @@ Qt Widgets. The window is redesigned.
 **Unknown.** The curve format comes from liquidctl's MPG K360 driver and has not
 been confirmed on the S360. Section 4 is the gate for it.
 
+**Found on the author's S360 (2026-12-24).** The speed request works. The pump, `fan1`
+and the waterblock fan report live speeds, but `fan2` and `fan3` always read 0 while
+all three radiator fans spin. The cooler most likely reports one speed for the
+radiator fans, so a single stopped radiator fan may go unnoticed.
+
 ---
 
 ## 3. Driver changes
@@ -133,7 +138,7 @@ anything. On any error, the previous mode or profile stays active and saved.
 | `sensor` | `1` if the CPU temperature is being read, otherwise `0` |
 | `profile` | ID of the active custom profile, present only when `mode=3` |
 | `temp` | The real temperature, never the smoothed one. `0` when there is none. |
-| speeds | Left out when the cooler doesn't report them |
+| speeds | Left out when the cooler doesn't report them. `fan2` and `fan3` read 0 on the author's S360 even though the fans spin. |
 
 `CAPS` reports `version=4`.
 
@@ -215,8 +220,8 @@ and asks for confirmation.
 
 | Test | Passes when |
 | --- | --- |
-| T1 Readings | Plausible speeds are reported for all five zones |
-| T2 Zones | Raising one zone's duty speeds up that zone only |
+| T1 Readings | Plausible speeds are reported for the pump, `fan1` and the waterblock fan. `fan2` and `fan3` may read 0 if the fans are seen spinning. |
+| T2 Zones | Raising the radiator, waterblock or pump duty speeds up that group only. Also records whether the three radiator zones act separately or together, checked by eye and ear where no speed is reported. Either result passes. |
 | T3 Temperatures | Sending a higher simulated temperature moves a zone to the duty its curve gives for it |
 | T4 Mode after stop | Records whether a built-in mode speeds up with a simulated high temperature and holds that speed once updates stop. This decides the last step in 3.8. |
 | T5 Reconnect | After sleep, the active profile is running again. If the USB cable is accessible, also after replugging it. |
@@ -323,7 +328,7 @@ One resizable window. Text fields and dialogs are used only where needed.
 │ ⚠ Problem banner: what is wrong, how to fix it          [Restart]  │  only if needed
 ├────────────────────────────────────────────────────────────────────┤
 │  47 °C      Pump       Radiator fans          Waterblock        ⚙  │
-│  CPU        1694 rpm   1180 / 1176 / 1181     589 rpm              │
+│  CPU        2521 rpm   890 rpm                1327 rpm             │
 │             Active: Quiet evening                                  │
 ├──────────────────┬─────────────────────────────────────────────────┤
 │ BUILT-IN         │ Quiet evening              [Duplicate] [⋯]      │
@@ -345,6 +350,8 @@ One resizable window. Text fields and dialogs are used only where needed.
 - `⋯` holds Rename and Delete.
 - `⚙` holds "Keep running in the tray", "Start at login" and version information.
 - Missing readings show as "—", never as 0.
+- The radiator shows one speed when only `fan1` is above 0, and all three when the
+  cooler reports them. `fan2` and `fan3` reading 0 is never shown as a stopped fan.
 
 ### 6.2 Curve editor
 
