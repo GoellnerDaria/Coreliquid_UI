@@ -26,11 +26,10 @@ QString ProfileController::cannotApplyReason(const Profile &profile) const
         return tr("The cooler is not connected.");
     if (isApplying())
         return tr("Another profile is being applied.");
-    if (profile.isCustom() && !m_driver->caps().curves)
-        return tr("The installed driver does not support custom fan curves.");
-    if (profile.isCustom())
-        return validateCurves(*profile.curves);
-    return { };
+    if (!profile.isCustom())
+        return { };
+    const QString unavailable = m_driver->curvesUnavailableReason();
+    return unavailable.isEmpty() ? validateCurves(*profile.curves) : unavailable;
 }
 
 void ProfileController::apply(const QString &id)

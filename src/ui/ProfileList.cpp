@@ -284,11 +284,9 @@ void ProfileList::refreshMarks()
 
 void ProfileList::refreshNew()
 {
-    const bool supported = m_driver->caps().curves;
-    m_new->setEnabled(supported);
-    m_new->setToolTip(supported || !m_driver->isConnected()
-            ? QString()
-            : tr("The installed driver does not support custom fan curves."));
+    const QString unavailable = m_driver->curvesUnavailableReason();
+    m_new->setEnabled(unavailable.isEmpty());
+    m_new->setToolTip(unavailable);
 }
 
 } // namespace coreliquid

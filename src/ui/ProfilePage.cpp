@@ -150,7 +150,8 @@ void ProfilePage::finishEdit()
 void ProfilePage::refresh()
 {
     const std::optional<Profile> profile = m_store->profile(m_id);
-    const bool curvesSupported = m_driver->caps().curves;
+    const QString unavailable = m_driver->curvesUnavailableReason();
+    const bool curvesSupported = unavailable.isEmpty();
     const bool custom = profile && profile->isCustom();
     const std::optional<FanCurves> curves = !profile ? std::nullopt
         : custom                                     ? m_drafts->curves(m_id)
@@ -175,7 +176,7 @@ void ProfilePage::refresh()
                 ? tr("Drag a point, or move it with the arrow keys and choose another with Page "
                      "Up and Page Down. Changes count only once you save or apply them. Saving "
                      "the active profile also applies it.")
-                : readOnlyReason());
+                : tr("Read-only. %1").arg(unavailable));
     }
     else if (profile) {
         m_detail->setText(curves ? tr("%1 The chart is approximate: it is traced from pictures of "
@@ -187,29 +188,16 @@ void ProfilePage::refresh()
     refreshActions();
 }
 
-QString ProfilePage::readOnlyReason() const
-{
-    if (!m_driver->isConnected())
-        return tr("Read-only until the driver is connected.");
-    return m_driver->isOutdated()
-        ? tr("Read-only: please update the driver to use custom fan curves.")
-        : tr("Read-only: the installed driver does not support custom fan curves. The built-in "
-             "modes still work.");
-}
-
 QString ProfilePage::curveNote(const Profile &builtin) const
 {
-    if (m_driver->caps().curves)
+    const QString unavailable = m_driver->curvesUnavailableReason();
+    if (unavailable.isEmpty())
         return { };
-    if (m_driver->isConnected() && !m_driver->isOutdated())
-        return tr("Custom fan curves are not available yet: the installed driver does not support "
-                  "them. The built-in modes still work.");
-    // Without a copy to make there is nothing to explain, the banner says the rest
-    if (!builtinCurves(builtin.mode))
-        return { };
-    return m_driver->isOutdated()
-        ? tr("To duplicate this mode, please update the driver to use custom fan curves.")
-        : tr("This mode can't be duplicated until the driver is connected.");
+    if (builtinCurves(builtin.mode))
+        return tr("This mode can't be duplicated. %1").arg(unavailable);
+    // Without a copy to make, this only explains what else is missing. If something is wrong
+    // with the driver itself, the banner says so.
+    return m_driver->health().health == Health::Healthy ? unavailable : QString();
 }
 
 void ProfilePage::refreshTemperature()

@@ -567,6 +567,47 @@ private slots:
         grab(window, "plain");
     }
 
+    void missingCurvesHaveOneReasonEverywhere_data()
+    {
+        QTest::addColumn<QString>("caps");
+        QTest::addColumn<QString>("reason");
+        QTest::newRow("version 3 with curves of its own")
+            << QStringLiteral("OK version=3 modes=0,1,2,3,4,5 curves=1")
+            << QStringLiteral("Please update the driver to use custom fan curves.");
+        QTest::newRow("no CAPS") << QStringLiteral("ERR unknown command")
+                                 << QStringLiteral(
+                                        "Please update the driver to use custom fan curves.");
+        QTest::newRow("built without") << kCapsPlain
+                                       << QStringLiteral("The installed driver does not support "
+                                                         "custom fan curves.");
+    }
+
+    void missingCurvesHaveOneReasonEverywhere()
+    {
+        QFETCH(QString, caps);
+        QFETCH(QString, reason);
+        App app(m_dir, "s4.ini", caps);
+        app.store.create(QStringLiteral("Night"), defaultFanCurves());
+        QVERIFY(app.start());
+        QVERIFY(app.state.curvesUnavailableReason().startsWith(reason));
+        const auto *create = labelWith<QPushButton>(app.window, QStringLiteral("New"));
+        QVERIFY(!create->isEnabled());
+        QVERIFY(create->toolTip().startsWith(reason));
+
+        const auto shown = [&] {
+            const auto *label = labelWith<QLabel>(app.window, reason);
+            return label && label->isVisible();
+        };
+        auto *list = app.window.findChild<QListWidget *>();
+        list->setCurrentRow(1); // Silent, which could be duplicated
+        QVERIFY(shown());
+        QVERIFY(!labelWith<QPushButton>(app.window, QStringLiteral("Duplicate"))->isEnabled());
+        QTest::keyClick(list, Qt::Key_End); // Night, which is read-only
+        QVERIFY(shown());
+        QVERIFY(!app.window.findChild<QSpinBox *>()->isVisible());
+        QVERIFY(!labelWith<QPushButton>(app.window, QStringLiteral("Duplicate"))->isEnabled());
+    }
+
     void builtinModesShowTheirCurvesWhereTheyAreKnown()
     {
         NightApp app(m_dir, "s1.ini");
@@ -640,7 +681,7 @@ private slots:
         };
         app.window.show();
         QVERIFY(duplicate->isVisible() && !duplicate->isEnabled());
-        QVERIFY(shows("until the driver is connected"));
+        QVERIFY(shows("can't be duplicated. The driver is not reachable"));
 
         QVERIFY(app.start());
         QVERIFY(app.window.findChild<CurveChart *>()->isVisible());

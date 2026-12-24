@@ -150,6 +150,19 @@ QString DriverState::describeError(const DriverReply &reply) const
     return reply.answer.startsWith(QLatin1String("ERR ")) ? reply.answer.mid(4) : reply.answer;
 }
 
+QString DriverState::curvesUnavailableReason() const
+{
+    // One that is outdated can have curves, but not the command this app sends
+    if (m_caps.curves && !m_caps.isOutdated())
+        return { };
+    if (!isConnected())
+        return tr("The driver is not reachable.");
+    if (m_caps.isOutdated())
+        return tr("Please update the driver to use custom fan curves.");
+    return tr("The installed driver does not support custom fan curves. The built-in modes still "
+              "work.");
+}
+
 void DriverState::setMode(Mode mode, Done done)
 {
     DriverStatus outcome;

@@ -42,7 +42,6 @@ private:
     void refresh();
     void refreshTemperature();
     void refreshActions();
-    QString readOnlyReason() const;
     QString curveNote(const Profile &builtin) const;
 
     DriverState *m_driver;

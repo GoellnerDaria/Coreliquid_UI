@@ -62,6 +62,10 @@ public:
     }
     bool isOutdated() const { return m_health.health == Health::DriverOutdated; }
 
+    /// Empty if custom curves can be used, the user-readable reason otherwise. While the driver
+    /// can't be reached, what it said last still counts, so that editing can go on.
+    QString curvesUnavailableReason() const;
+
     /// The process that has answered last. It changes when the daemon restarts, even if that
     /// happens between two polls and nothing else shows it.
     pid_t daemonPid() const { return m_daemon; }
