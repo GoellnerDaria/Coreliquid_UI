@@ -41,10 +41,9 @@ public:
     QVector<Profile> profiles() const;
     std::optional<Profile> profile(const QString &id) const;
 
-    /// Each of these is refused on a built-in or unknown profile. Return the id
-    /// of the new profile, or whether anything changed.
+    /// Each of these is refused on a built-in or unknown profile, and undone if it can't be
+    /// written. Return the id of the new profile, or whether it worked.
     QString create(const QString &name, const FanCurves &curves);
-    QString duplicate(const QString &id, const QString &name);
     /// Adds a profile that already has an ID, so that the daemon's reports of it are
     /// recognised. Refused if the daemon wouldn't take the ID or it is in use.
     bool add(const QString &id, const QString &name, const FanCurves &curves);
@@ -54,15 +53,20 @@ public:
 
 signals:
     void changed();
+    /// The disk may be full or the file read-only. Everything is as it was before.
+    void writeFailed(const QString &file);
 
 private:
     void load();
-    void save();
+    /// Makes these the custom profiles, on disk and here, or changes nothing.
+    bool replaceWith(const QVector<Profile> &custom);
+    bool write(const QVector<Profile> &custom) const;
     /// Whether a profile can live under this ID: the daemon takes it, and it is free.
     bool isUsableId(const QString &id) const;
     int customIndex(const QString &id) const;
 
-    QSettings m_settings;
+    QString m_file;
+    QSettings::Format m_format;
     QVector<Profile> m_custom;
 };
 

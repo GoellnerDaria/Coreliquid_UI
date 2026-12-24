@@ -3,9 +3,11 @@
 #include "core/DriverState.h"
 #include "core/Problems.h"
 #include "core/ProfileController.h"
+#include "core/ProfileDrafts.h"
 #include "core/ProfileStore.h"
 #include "core/ServiceControl.h"
 #include "ui/ActiveNote.h"
+#include "ui/Outcomes.h"
 #include "ui/ProblemArea.h"
 #include "ui/ProfileActions.h"
 #include "ui/ProfileList.h"
@@ -61,7 +63,7 @@ namespace {
 } // namespace
 
 MainWindow::MainWindow(DriverState *driver, ServiceControl *service, ProfileStore *store,
-    ProfileController *controller, ProblemMonitor *problems, QWidget *parent)
+    ProfileDrafts *drafts, ProfileController *controller, ProblemMonitor *problems, QWidget *parent)
     : QMainWindow(parent)
 {
     setWindowTitle(tr("CoreLiquid"));
@@ -72,13 +74,13 @@ MainWindow::MainWindow(DriverState *driver, ServiceControl *service, ProfileStor
     m_settings = new SettingsButton(driver, content);
     auto *status = new StatusStrip(driver, store, controller, m_settings, content);
     auto *activeNote = new ActiveNote(driver, store, controller, content);
-    auto *list = new ProfileList(driver, store, controller, content);
-    auto *page = new ProfilePage(driver, store, controller, content);
+    auto *list = new ProfileList(driver, store, drafts, controller, content);
+    m_page = new ProfilePage(driver, store, drafts, controller, content);
 
     auto *body = new QHBoxLayout;
     body->setSpacing(12);
     body->addWidget(list);
-    body->addWidget(page, 1);
+    body->addWidget(m_page, 1);
     auto *layout = new QVBoxLayout(content);
     layout->setContentsMargins(12, 12, 12, 12);
     layout->setSpacing(12);
@@ -90,18 +92,23 @@ MainWindow::MainWindow(DriverState *driver, ServiceControl *service, ProfileStor
     resize(960, 680);
     list->setFocus();
 
-    auto *actions = new ProfileActions(store, this);
+    auto *actions = new ProfileActions(store, drafts, controller, this);
     connect(actions, &ProfileActions::created, list, &ProfileList::select);
     connect(list, &ProfileList::newRequested, actions, &ProfileActions::create);
-    connect(page, &ProfilePage::duplicateRequested, actions, &ProfileActions::duplicate);
-    connect(page, &ProfilePage::renameRequested, actions, &ProfileActions::rename);
-    connect(page, &ProfilePage::deleteRequested, actions, &ProfileActions::remove);
-    connect(list, &ProfileList::applyRequested, controller, &ProfileController::apply);
-    connect(list, &ProfileList::selectionChanged, page, &ProfilePage::setProfile);
+    connect(m_page, &ProfilePage::duplicateRequested, actions, &ProfileActions::duplicate);
+    connect(m_page, &ProfilePage::renameRequested, actions, &ProfileActions::rename);
+    connect(m_page, &ProfilePage::deleteRequested, actions, &ProfileActions::remove);
+    // The first click has already brought the profile up, so this applies what is shown
+    connect(list, &ProfileList::applyRequested, controller, &ProfileController::saveAndApply);
+    connect(list, &ProfileList::selectionChanged, m_page, &ProfilePage::setProfile);
     connect(list, &ProfileList::selectionChanged, this, [this] { m_problems->showNotice({ }); });
-    page->setProfile(list->selectedId());
+    m_page->setProfile(list->selectedId());
 
-    connect(page, &ProfilePage::curvesEdited, this, [this] { m_problems->showNotice({ }); });
+    connect(actions, &ProfileActions::notDeleted, this, [this](const QString &name) {
+        m_problems->showNotice(
+            tr("%1 is active now, so it was not deleted. Apply another profile first.")
+                .arg(quotedName(name)));
+    });
     connect(activeNote, &ActiveNote::addRequested, this, [this, controller] {
         m_problems->showNotice({ });
         controller->addActive();
@@ -110,23 +117,26 @@ MainWindow::MainWindow(DriverState *driver, ServiceControl *service, ProfileStor
     connect(m_settings, &SettingsButton::autostartFailed, this, [this](const QString &path) {
         m_problems->showNotice(tr("The login entry could not be changed: %1").arg(path));
     });
-    followOutcomes(driver, service, controller);
+    followOutcomes(driver, service, store, drafts, controller);
 }
 
-void MainWindow::followOutcomes(
-    DriverState *driver, ServiceControl *service, ProfileController *controller)
+void MainWindow::followOutcomes(DriverState *driver, ServiceControl *service, ProfileStore *store,
+    ProfileDrafts *drafts, ProfileController *controller)
 {
-    connect(controller, &ProfileController::applyFailed, this,
-        [this](const QString &name, const QString &reason) {
-            m_problems->showNotice(tr("Could not apply %1: %2").arg(quotedName(name), reason));
-        });
-    connect(controller, &ProfileController::notSavedByDriver, this, [this](const QString &name) {
-        m_problems->showNotice(
-            tr("%1 is active, but the driver could not save it. It will be lost when the "
-               "driver or the computer restarts. Check that the disk is not full, then "
-               "apply it again.")
-                .arg(quotedName(name)));
+    // Whatever was said before is settled by a new edit, or by anything that could be saved
+    connect(drafts, &ProfileDrafts::changed, this, [this] { m_problems->showNotice({ }); });
+    connect(store, &ProfileStore::changed, this, [this] { m_problems->showNotice({ }); });
+    connect(store, &ProfileStore::writeFailed, this, [this](const QString &file) {
+        m_problems->showNotice(tr("Your profiles could not be saved, so nothing was changed. Check "
+                                  "that the disk is not full and that this file can be written: %1")
+                .arg(file));
     });
+    connect(controller, &ProfileController::applyFailed, this,
+        [this](const QString &name, const QString &reason, bool justSaved) {
+            m_problems->showNotice(applyFailedText(name, reason, justSaved));
+        });
+    connect(controller, &ProfileController::notSavedByDriver, this,
+        [this](const QString &name) { m_problems->showNotice(notSavedByDriverText(name)); });
     connect(controller, &ProfileController::addFailed, this, [this](const QString &reason) {
         m_problems->showNotice(tr("Could not add the active profile: %1").arg(reason));
     });
@@ -152,17 +162,22 @@ void MainWindow::showAndRaise()
     activateWindow();
 }
 
+void MainWindow::finishEdit()
+{
+    m_page->finishEdit();
+}
+
 void MainWindow::closeEvent(QCloseEvent *event)
 {
-    // Refusing to close during logout would make the session cancel it
+    // Refusing to close during logout would make the session cancel it. Otherwise the window
+    // stays, as the user may still decide not to quit.
+    event->setAccepted(qApp->isSavingSession());
     if (m_settings->keepsRunningInTray() && QSystemTrayIcon::isSystemTrayAvailable()
         && !qApp->isSavingSession()) {
         hide();
-        event->ignore();
         return;
     }
-    event->accept();
-    QCoreApplication::quit();
+    emit quitRequested();
 }
 
 } // namespace coreliquid

@@ -1,5 +1,7 @@
 #include "ui/ProfileActions.h"
 
+#include "core/ProfileController.h"
+#include "core/ProfileDrafts.h"
 #include "core/ProfileStore.h"
 
 #include <QInputDialog>
@@ -8,9 +10,12 @@
 
 namespace coreliquid {
 
-ProfileActions::ProfileActions(ProfileStore *store, QWidget *window)
+ProfileActions::ProfileActions(
+    ProfileStore *store, ProfileDrafts *drafts, ProfileController *controller, QWidget *window)
     : QObject(window)
     , m_store(store)
+    , m_drafts(drafts)
+    , m_controller(controller)
     , m_window(window)
 {
 }
@@ -30,7 +35,7 @@ void ProfileActions::duplicate(const QString &id)
     const QString name = QInputDialog::getText(m_window, tr("Duplicate profile"), tr("Name:"),
         QLineEdit::Normal, tr("%1 copy").arg(profile->name));
     if (!name.trimmed().isEmpty())
-        emit created(m_store->duplicate(id, name));
+        emit created(m_drafts->duplicate(id, name));
 }
 
 void ProfileActions::rename(const QString &id)
@@ -56,8 +61,13 @@ void ProfileActions::remove(const QString &id)
     const QAbstractButton *confirm = question.addButton(tr("Delete"), QMessageBox::AcceptRole);
     question.setDefaultButton(question.addButton(QMessageBox::Cancel));
     question.exec();
-    if (question.clickedButton() == confirm)
+    if (question.clickedButton() != confirm)
+        return;
+    // Something else can have applied it while the question was open
+    if (m_controller->canDelete(id))
         m_store->remove(id);
+    else
+        emit notDeleted(profile->name);
 }
 
 } // namespace coreliquid

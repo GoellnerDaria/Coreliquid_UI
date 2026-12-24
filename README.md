@@ -23,6 +23,24 @@ marks the current CPU temperature. A point moves
 - by typing its temperature and speed below the chart. A value counts on Enter or when
   you leave the field, and becomes the nearest one possible.
 
+Changes stay unsaved until you decide, and nothing is stored or sent meanwhile. A `•` in
+the list marks a profile with unsaved changes. They are kept while you look at another
+profile or close the window to the tray.
+
+- **Save** stores them, and also applies the profile if it is the active one.
+- **Discard** goes back to the saved version at once.
+- **Save and apply** is what Apply becomes with unsaved changes. A double click in the
+  list does the same as this button.
+- The tray menu shows no curves, so it applies the saved version, says so in the entry,
+  and leaves the changes unsaved. **Apply saved version** in the window does that too.
+- **Duplicate** copies the curves as shown, including unsaved changes.
+
+If a profile was saved but couldn't be applied, the window says that it isn't running
+yet. The active profile can't be deleted until another one is applied.
+
+Quitting with unsaved changes asks whether to save or discard them. Logging out never
+asks and never saves: unsaved changes are lost then, and the profiles stay as they were.
+
 Light and dark colours follow the desktop, also while the app runs. Everything can be
 reached with Tab, the arrow keys and Space.
 
@@ -79,7 +97,9 @@ src/
     Readings          the live readings as text, “—” for a missing one
     ServiceControl    systemd over D-Bus, so polkit prompts correctly
     ProfileStore      built-in and custom profiles, in QSettings
-    ProfileController applies profiles, names what the daemon reports as active
+    ProfileDrafts     unsaved changes to custom profiles, only in memory
+    ProfileController saves and applies profiles, names what the daemon reports as active
+    Session           whether the desktop session is ending
     SingleInstance    a second launch shows the first window
     Autostart         the start-at-login entry
   ui/
@@ -89,10 +109,12 @@ src/
     StatusStrip       live readings and the active profile
     ActiveNote        the running profile is unknown, or not as saved
     ProfileList       the profiles to choose from
-    ProfilePage       the selected profile, its curves, Apply
+    ProfilePage       the selected profile, its curves, Discard, Save, Apply
     CurveEditor       edits three curves, reports each finished edit, stores nothing
     CurveChart        the chart in it: draws the curves, moves points by mouse and keys
     ProfileActions    the dialogs to create, copy, rename and delete
+    Outcomes          what came of applying a profile, as text
+    QuitController    the one way out: asks about unsaved changes, waits for the driver
     SettingsButton    the gear menu: tray, start at login, versions
     Theme             all colours and control styles, light and dark
     Glyph             the few symbols, drawn in the current colours
@@ -150,9 +172,15 @@ design rather than just the code:
 
 The five built-in profiles are the firmware modes and can't be changed. A custom
 profile holds three curves of seven points: radiator fans, waterblock fan, pump.
-Edits are saved as you make them and reach the cooler when you press Apply. While
-the running curves differ from the saved ones, the window says so and offers to
-apply the saved version.
+Edits are drafts in memory (`ProfileDrafts`) until they are saved. A draft equal to the
+saved curves is none, and a write that fails changes nothing and keeps the draft. While
+the running curves differ from the saved ones, the window says so and offers to apply
+the saved version.
+
+Every way to quit goes through `QuitController`. Saving there applies the active profile
+too, and the app waits up to 5 seconds for the driver's answer. If that fails, it says so
+and asks again. KDE closes all windows on logout, which looks like the user doing it, so
+the app asks KDE's session manager before it shows a question.
 
 A custom profile that was applied by something else shows as "Unknown custom
 profile". **Add to my profiles** saves it under the ID it already has.

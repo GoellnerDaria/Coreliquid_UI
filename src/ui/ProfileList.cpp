@@ -2,6 +2,7 @@
 
 #include "core/DriverState.h"
 #include "core/ProfileController.h"
+#include "core/ProfileDrafts.h"
 #include "core/ProfileStore.h"
 #include "ui/Glyph.h"
 
@@ -18,6 +19,7 @@ namespace {
 
     constexpr int kIdRole = Qt::UserRole; ///< Empty for a header
     constexpr int kActiveRole = Qt::UserRole + 1;
+    constexpr int kUnsavedRole = Qt::UserRole + 2;
 
     bool isHeader(const QModelIndex &index)
     {
@@ -42,7 +44,7 @@ namespace {
     }
 
     /// Where the name goes. The mark of the active profile has its place on the left, and
-    /// as much is kept free on the right for one about unsaved changes.
+    /// the one of unsaved changes on the right.
     QRect nameRect(const QStyleOptionViewItem &option)
     {
         const int mark = option.fontMetrics.height();
@@ -84,6 +86,14 @@ namespace {
                             size, size)
                             .adjusted(1, 1, -1, -1),
                         colors().accent);
+                }
+                if (index.data(kUnsavedRole).toBool()) {
+                    const int size = option.fontMetrics.height();
+                    painter->setPen(Qt::NoPen);
+                    painter->setBrush(colors().text);
+                    painter->drawEllipse(QPointF(option.rect.right() - 6 - size / 2.0,
+                                             option.rect.center().y() + 0.5),
+                        size / 5.0, size / 5.0);
                 }
                 painter->setFont(rowFont(option, index));
                 painter->setPen(colors().text);
@@ -153,11 +163,12 @@ namespace {
 
 } // namespace
 
-ProfileList::ProfileList(
-    DriverState *driver, ProfileStore *store, ProfileController *controller, QWidget *parent)
+ProfileList::ProfileList(DriverState *driver, ProfileStore *store, ProfileDrafts *drafts,
+    ProfileController *controller, QWidget *parent)
     : QFrame(parent)
     , m_driver(driver)
     , m_store(store)
+    , m_drafts(drafts)
     , m_controller(controller)
     , m_list(new GroupedList(this))
     , m_new(new QPushButton(glyphIcon(Glyph::Plus), tr("New profile"), this))
@@ -191,6 +202,7 @@ ProfileList::ProfileList(
     connect(driver, &DriverState::capsChanged, this, &ProfileList::refreshNew);
     connect(driver, &DriverState::healthChanged, this, &ProfileList::refreshNew);
     connect(store, &ProfileStore::changed, this, &ProfileList::rebuild);
+    connect(drafts, &ProfileDrafts::idsChanged, this, &ProfileList::refreshMarks);
     connect(controller, &ProfileController::stateChanged, this, &ProfileList::rebuild);
     rebuild();
     refreshNew();
@@ -236,19 +248,38 @@ void ProfileList::rebuild()
         }
         auto *item = new QListWidgetItem(profile.name, m_list);
         item->setData(kIdRole, profile.id);
-        item->setData(kActiveRole, profile.id == active);
         // Shown only where the name doesn't fit, and wrapped only as rich text
         item->setToolTip(QStringLiteral("<span>%1</span>").arg(profile.name.toHtmlEscaped()));
-        if (profile.id == active)
-            item->setData(Qt::AccessibleTextRole, tr("%1, active").arg(profile.name));
         if (profile.id == selected)
             row = m_list->count() - 1;
     }
+    refreshMarks();
     m_list->setCurrentRow(row);
     m_rebuilding = false;
 
     if (selectedId() != before)
         emit selectionChanged(selectedId());
+}
+
+void ProfileList::refreshMarks()
+{
+    const QString active = m_controller->activeId();
+    for (int row = 0; row < m_list->count(); ++row) {
+        QListWidgetItem *item = m_list->item(row);
+        const QString id = item->data(kIdRole).toString();
+        if (id.isEmpty())
+            continue;
+        const bool isActive = id == active;
+        const bool isUnsaved = m_drafts->has(id);
+        item->setData(kActiveRole, isActive);
+        item->setData(kUnsavedRole, isUnsaved);
+        QString spoken = item->text();
+        if (isActive)
+            spoken = tr("%1, active").arg(spoken);
+        if (isUnsaved)
+            spoken = tr("%1, unsaved changes").arg(spoken);
+        item->setData(Qt::AccessibleTextRole, spoken);
+    }
 }
 
 void ProfileList::refreshNew()

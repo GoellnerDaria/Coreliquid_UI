@@ -14,19 +14,21 @@ namespace coreliquid {
 class DriverState;
 class ProblemMonitor;
 class ProfileController;
+class ProfileDrafts;
 class ProfileStore;
 
 class TrayController : public QObject {
     Q_OBJECT
 
 public:
-    TrayController(DriverState *driver, ProfileStore *store, ProfileController *controller,
-        ProblemMonitor *problems, QObject *parent = nullptr);
+    TrayController(DriverState *driver, ProfileStore *store, ProfileDrafts *drafts,
+        ProfileController *controller, ProblemMonitor *problems, QObject *parent = nullptr);
 
     const QMenu *menu() const { return &m_menu; }
 
 signals:
     void showWindowRequested();
+    void quitRequested();
     /// A desktop notification was sent.
     void notified(const QString &title);
 
@@ -38,6 +40,7 @@ private:
 
     DriverState *m_driver;
     ProfileStore *m_store;
+    ProfileDrafts *m_drafts;
     ProfileController *m_controller;
     ProblemMonitor *m_problems;
     QSystemTrayIcon m_icon;

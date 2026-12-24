@@ -7,6 +7,7 @@
 #include <QHBoxLayout>
 #include <QIconEngine>
 #include <QLabel>
+#include <QLineEdit>
 #include <QPainter>
 #include <QRadioButton>
 #include <QSignalBlocker>
@@ -167,6 +168,9 @@ QWidget *CurveEditor::createValues()
         m_chart->moveSelectedPoint({ curve[m_chart->selectedPoint()].temperature, duty });
         showPoint();
     });
+    for (const QSpinBox *box : { m_temperature, m_duty })
+        connect(box->findChild<QLineEdit *>(), &QLineEdit::textEdited, this,
+            &CurveEditor::entryChanged);
     return row;
 }
 
@@ -194,6 +198,7 @@ void CurveEditor::showPoint()
             : tr("Possible here: %1, %2 to 100 %").arg(temperatures).arg(limits.lowest.duty));
     m_temperature->setAccessibleDescription(m_limits->text());
     m_duty->setAccessibleDescription(m_limits->text());
+    emit entryChanged();
 }
 
 void CurveEditor::setCurves(const FanCurves &curves)
@@ -208,6 +213,35 @@ void CurveEditor::cancelEdit()
 {
     m_chart->cancelDrag();
     showPoint();
+}
+
+void CurveEditor::finishEdit()
+{
+    m_chart->cancelDrag();
+    m_temperature->interpretText();
+    m_duty->interpretText();
+}
+
+bool CurveEditor::hasUnfinishedEntry() const
+{
+    const FanGroup group = m_chart->group();
+    const Curve &curve = m_chart->curves().of(group);
+    const int index = m_chart->selectedPoint();
+    // An empty field goes back to the value it had
+    const auto typed = [](const QSpinBox *box, int before) {
+        bool isNumber = false;
+        const int value = box->cleanText().toInt(&isNumber);
+        return isNumber ? value : before;
+    };
+    const CurvePoint to { typed(m_temperature, curve[index].temperature),
+        typed(m_duty, curve[index].duty) };
+    return movePoint(curve, index, to, group) != curve;
+}
+
+void CurveEditor::focusChart()
+{
+    if (m_chart->focusPolicy() != Qt::NoFocus)
+        m_chart->setFocus();
 }
 
 void CurveEditor::setReadOnly(bool readOnly)

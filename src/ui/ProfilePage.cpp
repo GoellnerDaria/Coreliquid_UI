@@ -2,6 +2,7 @@
 
 #include "core/DriverState.h"
 #include "core/ProfileController.h"
+#include "core/ProfileDrafts.h"
 #include "core/ProfileStore.h"
 #include "ui/CurveEditor.h"
 #include "ui/ElidedLabel.h"
@@ -41,11 +42,12 @@ namespace {
 
 } // namespace
 
-ProfilePage::ProfilePage(
-    DriverState *driver, ProfileStore *store, ProfileController *controller, QWidget *parent)
+ProfilePage::ProfilePage(DriverState *driver, ProfileStore *store, ProfileDrafts *drafts,
+    ProfileController *controller, QWidget *parent)
     : QFrame(parent)
     , m_driver(driver)
     , m_store(store)
+    , m_drafts(drafts)
     , m_controller(controller)
     , m_title(new ElidedLabel(this))
     , m_duplicate(new QPushButton(tr("Duplicate"), this))
@@ -53,6 +55,8 @@ ProfilePage::ProfilePage(
     , m_detail(new QLabel(this))
     , m_editor(new CurveEditor(this))
     , m_curveNote(new QLabel(this))
+    , m_discard(new QPushButton(tr("Discard"), this))
+    , m_save(new QPushButton(tr("Save"), this))
     , m_apply(new QPushButton(tr("Apply"), this))
 {
     setProperty("tone", QStringLiteral("card"));
@@ -69,7 +73,7 @@ ProfilePage::ProfilePage(
     m_more->setFocusPolicy(Qt::StrongFocus);
     auto *menu = new QMenu(m_more);
     menu->addAction(tr("Rename…"), this, [this] { emit renameRequested(m_id); });
-    menu->addAction(tr("Delete…"), this, [this] { emit deleteRequested(m_id); });
+    m_delete = menu->addAction(QString(), this, [this] { emit deleteRequested(m_id); });
     m_more->setMenu(menu);
     auto *header = new QHBoxLayout;
     header->setSpacing(8);
@@ -84,16 +88,31 @@ ProfilePage::ProfilePage(
     m_curveNote->setText(tr("Custom fan curves are not available yet: the installed driver "
                             "does not support them. The built-in modes still work."));
 
-    connect(m_editor, &CurveEditor::edited, this, [this](const FanCurves &curves) {
-        if (m_store->updateCurves(m_id, curves))
-            emit curvesEdited();
-    });
+    connect(m_editor, &CurveEditor::edited, this,
+        [this](const FanCurves &curves) { m_drafts->edit(m_id, curves); });
+    connect(m_editor, &CurveEditor::entryChanged, this, &ProfilePage::refreshActions);
 
+    // A click takes the focus from a value being typed, which finishes it. Assistive
+    // technology can press a button without that.
+    connect(m_discard, &QPushButton::clicked, this, [this] {
+        m_editor->cancelEdit();
+        m_drafts->discard(m_id);
+    });
+    connect(m_save, &QPushButton::clicked, this, [this] {
+        finishEdit();
+        m_controller->save(m_id);
+    });
     m_apply->setProperty("primary", true);
-    connect(m_apply, &QPushButton::clicked, this, [this] { m_controller->apply(m_id); });
-    auto *applyRow = new QHBoxLayout;
-    applyRow->addStretch();
-    applyRow->addWidget(m_apply);
+    connect(m_apply, &QPushButton::clicked, this, [this] {
+        finishEdit();
+        m_controller->saveAndApply(m_id);
+    });
+    auto *actionRow = new QHBoxLayout;
+    actionRow->setSpacing(8);
+    actionRow->addStretch();
+    actionRow->addWidget(m_discard);
+    actionRow->addWidget(m_save);
+    actionRow->addWidget(m_apply);
 
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(18, 14, 18, 14);
@@ -103,25 +122,30 @@ ProfilePage::ProfilePage(
     layout->addWidget(m_editor, 1);
     layout->addWidget(m_curveNote);
     layout->addStretch();
-    layout->addLayout(applyRow);
+    layout->addLayout(actionRow);
 
     // A STATUS can settle the outcome of an apply, or reveal an outside change
-    connect(driver, &DriverState::statusChanged, this, &ProfilePage::refreshApply);
+    connect(driver, &DriverState::statusChanged, this, &ProfilePage::refreshActions);
     connect(driver, &DriverState::statusChanged, this, &ProfilePage::refreshTemperature);
     connect(driver, &DriverState::capsChanged, this, &ProfilePage::refresh);
     connect(driver, &DriverState::healthChanged, this, &ProfilePage::refresh);
     connect(store, &ProfileStore::changed, this, &ProfilePage::refresh);
-    connect(controller, &ProfileController::stateChanged, this, &ProfilePage::refreshApply);
+    connect(drafts, &ProfileDrafts::changed, this, &ProfilePage::refresh);
+    connect(controller, &ProfileController::stateChanged, this, &ProfilePage::refreshActions);
     refresh();
 }
 
 void ProfilePage::setProfile(const QString &id)
 {
-    // What isn't finished belongs to the profile shown until now
     if (id != m_id)
-        m_editor->cancelEdit();
+        finishEdit();
     m_id = id;
     refresh();
+}
+
+void ProfilePage::finishEdit()
+{
+    m_editor->finishEdit();
 }
 
 void ProfilePage::refresh()
@@ -142,18 +166,18 @@ void ProfilePage::refresh()
     m_more->setVisible(custom);
 
     if (custom) {
-        m_editor->setCurves(*profile->curves);
+        m_editor->setCurves(*m_drafts->curves(m_id));
         m_detail->setText(curvesSupported
                 ? tr("Drag a point, or move it with the arrow keys and choose another with Page "
-                     "Up and Page Down. Changes are saved automatically; press Apply to send "
-                     "them to the cooler.")
+                     "Up and Page Down. Changes count only once you save or apply them. Saving "
+                     "the active profile also applies it.")
                 : readOnlyReason());
     }
     else if (profile) {
         m_detail->setText(modeDescription(profile->mode));
     }
     refreshTemperature();
-    refreshApply();
+    refreshActions();
 }
 
 QString ProfilePage::readOnlyReason() const
@@ -174,7 +198,7 @@ void ProfilePage::refreshTemperature()
         m_driver->isConnected() && status ? status->temperature : std::nullopt);
 }
 
-void ProfilePage::refreshApply()
+void ProfilePage::refreshActions()
 {
     const std::optional<Profile> profile = m_store->profile(m_id);
     const QString reason = profile ? m_controller->cannotApplyReason(*profile) : QString();
@@ -182,10 +206,25 @@ void ProfilePage::refreshApply()
     // It is disabled while a profile is being applied, and the focus would be lost each time
     if (!enabled && m_apply->hasFocus())
         m_focusApplyAgain = m_controller->isApplying();
+    const bool custom = profile && profile->isCustom();
+    const bool unsaved = m_drafts->has(m_id) || (custom && m_editor->hasUnfinishedEntry());
+    m_apply->setText(unsaved ? tr("Save and apply") : tr("Apply"));
     m_apply->setEnabled(enabled);
     if (enabled && std::exchange(m_focusApplyAgain, false))
         m_apply->setFocus();
     m_apply->setToolTip(reason);
+
+    // Qt would pass the focus on to Apply, where pressing Space once more does something else
+    if (!unsaved && (m_save->hasFocus() || m_discard->hasFocus()))
+        m_editor->focusChart();
+    for (QPushButton *button : { m_discard, m_save }) {
+        button->setVisible(custom);
+        button->setEnabled(unsaved);
+    }
+    // In the text, as a disabled entry can't be reached for a tooltip by keyboard
+    const bool canDelete = m_controller->canDelete(m_id);
+    m_delete->setText(canDelete ? tr("Delete…") : tr("Delete (apply another profile first)"));
+    m_delete->setEnabled(canDelete);
 }
 
 } // namespace coreliquid

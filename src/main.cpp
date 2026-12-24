@@ -2,10 +2,13 @@
 #include "core/DriverState.h"
 #include "core/Problems.h"
 #include "core/ProfileController.h"
+#include "core/ProfileDrafts.h"
 #include "core/ProfileStore.h"
 #include "core/ServiceControl.h"
+#include "core/Session.h"
 #include "core/SingleInstance.h"
 #include "ui/MainWindow.h"
+#include "ui/QuitController.h"
 #include "ui/Theme.h"
 #include "ui/TrayController.h"
 
@@ -25,7 +28,7 @@ int main(int argc, char *argv[])
     QCoreApplication::setApplicationVersion(QStringLiteral(CORELIQUID_UI_VERSION));
     QGuiApplication::setDesktopFileName(QStringLiteral("coreliquid-ui"));
     QGuiApplication::setWindowIcon(QIcon(QStringLiteral(":/icons/coreliquid.svg")));
-    // The tray keeps the app alive; MainWindow quits explicitly when it should
+    // The tray keeps the app alive; QuitController ends it
     QApplication::setQuitOnLastWindowClosed(false);
 
     QCommandLineParser parser;
@@ -45,18 +48,26 @@ int main(int argc, char *argv[])
     DriverState driver(&client);
     ServiceControl service;
     ProfileStore store;
-    ProfileController controller(&driver, &store);
+    ProfileDrafts drafts(&store);
+    ProfileController controller(&driver, &store, &drafts);
     ProblemMonitor problems(&driver);
 
     QObject::connect(&driver, &DriverState::pollFailed, &service, &ServiceControl::refresh);
     QObject::connect(
         &service, &ServiceControl::unitStateChanged, &driver, &DriverState::setUnitState);
 
-    MainWindow window(&driver, &service, &store, &controller, &problems);
-    TrayController tray(&driver, &store, &controller, &problems);
+    MainWindow window(&driver, &service, &store, &drafts, &controller, &problems);
+    TrayController tray(&driver, &store, &drafts, &controller, &problems);
+    QuitController quit(&drafts, &controller, &window, isSessionEnding);
     QObject::connect(
         &tray, &TrayController::showWindowRequested, &window, &MainWindow::showAndRaise);
     QObject::connect(&instance, &SingleInstance::showRequested, &window, &MainWindow::showAndRaise);
+
+    QObject::connect(&tray, &TrayController::quitRequested, &quit, &QuitController::request);
+    // Not quit(), which would close the window and ask again
+    QObject::connect(
+        &quit, &QuitController::confirmed, &app, [] { QCoreApplication::exit(); },
+        Qt::QueuedConnection);
 
     if (!parser.isSet(minimized) || !QSystemTrayIcon::isSystemTrayAvailable())
         window.show();

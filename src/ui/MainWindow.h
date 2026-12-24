@@ -11,6 +11,8 @@ class DriverState;
 class ProblemArea;
 class ProblemMonitor;
 class ProfileController;
+class ProfileDrafts;
+class ProfilePage;
 class ProfileStore;
 class ServiceControl;
 class SettingsButton;
@@ -20,19 +22,28 @@ class MainWindow : public QMainWindow {
 
 public:
     MainWindow(DriverState *driver, ServiceControl *service, ProfileStore *store,
-        ProfileController *controller, ProblemMonitor *problems, QWidget *parent = nullptr);
+        ProfileDrafts *drafts, ProfileController *controller, ProblemMonitor *problems,
+        QWidget *parent = nullptr);
 
     void showAndRaise();
+
+    /// Makes a value that is still being typed part of the draft.
+    void finishEdit();
+
+signals:
+    /// The user has closed the window, and that should end the app.
+    void quitRequested();
 
 protected:
     void closeEvent(QCloseEvent *event) override;
 
 private:
-    void followOutcomes(
-        DriverState *driver, ServiceControl *service, ProfileController *controller);
+    void followOutcomes(DriverState *driver, ServiceControl *service, ProfileStore *store,
+        ProfileDrafts *drafts, ProfileController *controller);
 
     ProblemArea *m_problems;
     SettingsButton *m_settings;
+    ProfilePage *m_page;
 };
 
 } // namespace coreliquid

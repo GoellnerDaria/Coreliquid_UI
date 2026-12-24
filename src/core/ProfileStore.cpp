@@ -26,24 +26,24 @@ QString quotedName(const QString &name)
 
 ProfileStore::ProfileStore(const QString &settingsFile, QObject *parent)
     : QObject(parent)
-    , m_settings(settingsFile.isEmpty() ? QSettings().fileName() : settingsFile,
-          settingsFile.isEmpty() ? QSettings().format() : QSettings::IniFormat)
+    , m_file(settingsFile.isEmpty() ? QSettings().fileName() : settingsFile)
+    , m_format(settingsFile.isEmpty() ? QSettings().format() : QSettings::IniFormat)
 {
     load();
 }
 
 void ProfileStore::load()
 {
-    m_custom.clear();
-    const int count = m_settings.beginReadArray(kProfilesKey);
+    QSettings settings(m_file, m_format);
+    const int count = settings.beginReadArray(kProfilesKey);
     for (int i = 0; i < count; ++i) {
-        m_settings.setArrayIndex(i);
+        settings.setArrayIndex(i);
         const std::optional<Curve> radiator
-            = parseCurve(m_settings.value(QStringLiteral("radiator")).toString());
+            = parseCurve(settings.value(QStringLiteral("radiator")).toString());
         const std::optional<Curve> waterblock
-            = parseCurve(m_settings.value(QStringLiteral("waterblock")).toString());
+            = parseCurve(settings.value(QStringLiteral("waterblock")).toString());
         const std::optional<Curve> pump
-            = parseCurve(m_settings.value(QStringLiteral("pump")).toString());
+            = parseCurve(settings.value(QStringLiteral("pump")).toString());
         // A hand-edited or damaged entry must never reach the cooler
         if (!radiator || !waterblock || !pump)
             continue;
@@ -52,33 +52,48 @@ void ProfileStore::load()
             continue;
 
         Profile profile;
-        profile.id = m_settings.value(QStringLiteral("id")).toString();
-        profile.name = m_settings.value(QStringLiteral("name")).toString();
+        profile.id = settings.value(QStringLiteral("id")).toString();
+        profile.name = settings.value(QStringLiteral("name")).toString();
         profile.mode = Mode::Customize;
         profile.curves = curves;
         if (isUsableId(profile.id))
             m_custom.append(profile);
     }
-    m_settings.endArray();
+    settings.endArray();
 }
 
-void ProfileStore::save()
+bool ProfileStore::replaceWith(const QVector<Profile> &custom)
 {
-    m_settings.remove(kProfilesKey);
-    m_settings.beginWriteArray(kProfilesKey, m_custom.size());
-    for (int i = 0; i < m_custom.size(); ++i) {
-        const Profile &profile = m_custom[i];
-        m_settings.setArrayIndex(i);
-        m_settings.setValue(QStringLiteral("id"), profile.id);
-        m_settings.setValue(QStringLiteral("name"), profile.name);
-        m_settings.setValue(QStringLiteral("radiator"), serializeCurve(profile.curves->radiator));
-        m_settings.setValue(
-            QStringLiteral("waterblock"), serializeCurve(profile.curves->waterblock));
-        m_settings.setValue(QStringLiteral("pump"), serializeCurve(profile.curves->pump));
+    if (!write(custom)) {
+        // QSettings keeps what it couldn't write, and would add it to the file with the
+        // next change of any setting
+        write(m_custom);
+        emit writeFailed(m_file);
+        return false;
     }
-    m_settings.endArray();
-    m_settings.sync();
+    m_custom = custom;
     emit changed();
+    return true;
+}
+
+bool ProfileStore::write(const QVector<Profile> &custom) const
+{
+    // A new one each time, because an error sticks to the object
+    QSettings settings(m_file, m_format);
+    settings.remove(kProfilesKey);
+    settings.beginWriteArray(kProfilesKey, custom.size());
+    for (int i = 0; i < custom.size(); ++i) {
+        const Profile &profile = custom[i];
+        settings.setArrayIndex(i);
+        settings.setValue(QStringLiteral("id"), profile.id);
+        settings.setValue(QStringLiteral("name"), profile.name);
+        settings.setValue(QStringLiteral("radiator"), serializeCurve(profile.curves->radiator));
+        settings.setValue(QStringLiteral("waterblock"), serializeCurve(profile.curves->waterblock));
+        settings.setValue(QStringLiteral("pump"), serializeCurve(profile.curves->pump));
+    }
+    settings.endArray();
+    settings.sync();
+    return settings.status() == QSettings::NoError;
 }
 
 QVector<Profile> ProfileStore::profiles() const
@@ -124,15 +139,9 @@ bool ProfileStore::add(const QString &id, const QString &name, const FanCurves &
 {
     if (!isUsableId(id) || name.trimmed().isEmpty() || !validateCurves(curves).isEmpty())
         return false;
-    m_custom.append(Profile { id, name.trimmed(), Mode::Customize, curves });
-    save();
-    return true;
-}
-
-QString ProfileStore::duplicate(const QString &id, const QString &name)
-{
-    const int index = customIndex(id);
-    return index < 0 ? QString() : create(name, *m_custom[index].curves);
+    QVector<Profile> custom = m_custom;
+    custom.append(Profile { id, name.trimmed(), Mode::Customize, curves });
+    return replaceWith(custom);
 }
 
 bool ProfileStore::rename(const QString &id, const QString &name)
@@ -140,9 +149,9 @@ bool ProfileStore::rename(const QString &id, const QString &name)
     const int index = customIndex(id);
     if (index < 0 || name.trimmed().isEmpty())
         return false;
-    m_custom[index].name = name.trimmed();
-    save();
-    return true;
+    QVector<Profile> custom = m_custom;
+    custom[index].name = name.trimmed();
+    return replaceWith(custom);
 }
 
 bool ProfileStore::updateCurves(const QString &id, const FanCurves &curves)
@@ -150,9 +159,9 @@ bool ProfileStore::updateCurves(const QString &id, const FanCurves &curves)
     const int index = customIndex(id);
     if (index < 0 || !validateCurves(curves).isEmpty())
         return false;
-    m_custom[index].curves = curves;
-    save();
-    return true;
+    QVector<Profile> custom = m_custom;
+    custom[index].curves = curves;
+    return replaceWith(custom);
 }
 
 bool ProfileStore::remove(const QString &id)
@@ -160,9 +169,9 @@ bool ProfileStore::remove(const QString &id)
     const int index = customIndex(id);
     if (index < 0)
         return false;
-    m_custom.removeAt(index);
-    save();
-    return true;
+    QVector<Profile> custom = m_custom;
+    custom.removeAt(index);
+    return replaceWith(custom);
 }
 
 } // namespace coreliquid

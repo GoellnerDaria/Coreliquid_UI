@@ -4,10 +4,12 @@
 
 namespace coreliquid {
 
-ProfileController::ProfileController(DriverState *driver, ProfileStore *store, QObject *parent)
+ProfileController::ProfileController(
+    DriverState *driver, ProfileStore *store, ProfileDrafts *drafts, QObject *parent)
     : QObject(parent)
     , m_driver(driver)
     , m_store(store)
+    , m_drafts(drafts)
 {
     connect(driver, &DriverState::healthChanged, this, &ProfileController::onHealthChanged);
     connect(driver, &DriverState::statusChanged, this, &ProfileController::onStatus);
@@ -33,51 +35,113 @@ QString ProfileController::cannotApplyReason(const Profile &profile) const
 
 void ProfileController::apply(const QString &id)
 {
-    const std::optional<Profile> profile = m_store->profile(id);
-    if (!profile)
+    if (const std::optional<Profile> profile = m_store->profile(id))
+        startApplying(*profile, false);
+}
+
+void ProfileController::saveAndApply(const QString &id)
+{
+    const std::optional<Profile> before = m_store->profile(id);
+    if (!before)
         return;
-    const QString reason = cannotApplyReason(*profile);
+    const bool hasDraft = m_drafts->has(id);
+    if (hasDraft && cannotApplyReason(*before).isEmpty() && !m_drafts->save(id))
+        return;
+    startApplying(*m_store->profile(id), hasDraft && !m_drafts->has(id));
+}
+
+bool ProfileController::save(const QString &id)
+{
+    if (!m_drafts->has(id))
+        return true;
+    if (!m_drafts->save(id))
+        return false;
+    // What is being applied decides what is active, so that has to end first
+    if (isApplying())
+        m_savedMeanwhile << id;
+    else if (id == lastActiveId())
+        startApplying(*m_store->profile(id), true);
+    return true;
+}
+
+bool ProfileController::saveAll()
+{
+    const QStringList ids = m_drafts->ids();
+    return std::all_of(ids.begin(), ids.end(), [this](const QString &id) { return save(id); });
+}
+
+void ProfileController::startApplying(const Profile &profile, bool justSaved)
+{
+    const QString reason = cannotApplyReason(profile);
     if (!reason.isEmpty()) {
-        emit applyFailed(profile->name, reason);
+        emit applyFailed(profile.name, reason, justSaved);
         return;
     }
 
-    m_applyingId = id;
+    m_applyingId = profile.id;
     publish();
 
-    auto done = [this, profile = *profile](const DriverState::ChangeResult &result) {
-        m_applyingId.clear();
-        if (result.error.isEmpty()) {
-            if (profile.isCustom())
-                m_running = StoredProfile { profile.id, *profile.curves };
-            if (!result.saved)
-                emit notSavedByDriver(profile.name);
-        }
-        else {
-            emit applyFailed(profile.name, result.error);
-        }
-        publish();
+    auto done = [this, profile, justSaved](const DriverState::ChangeResult &result) {
+        finishApplying(profile, justSaved, result);
     };
-    if (profile->isCustom())
-        m_driver->setProfile(id, *profile->curves, done);
+    if (profile.isCustom())
+        m_driver->setProfile(profile.id, *profile.curves, done);
     else
-        m_driver->setMode(profile->mode, done);
+        m_driver->setMode(profile.mode, done);
+}
+
+void ProfileController::finishApplying(
+    const Profile &profile, bool justSaved, const DriverState::ChangeResult &result)
+{
+    m_applyingId.clear();
+    if (result.error.isEmpty()) {
+        if (profile.isCustom())
+            m_running = StoredProfile { profile.id, *profile.curves };
+        if (!result.saved)
+            emit notSavedByDriver(profile.name);
+    }
+    else {
+        emit applyFailed(profile.name, result.error, justSaved);
+    }
+
+    const bool savedMeanwhile = m_savedMeanwhile.contains(lastActiveId());
+    m_savedMeanwhile.clear();
+    if (const std::optional<Profile> active = m_store->profile(lastActiveId());
+        savedMeanwhile && active)
+        startApplying(*active, true);
+    publish();
+}
+
+QString ProfileController::lastActiveId() const
+{
+    const std::optional<DriverStatus> &status = m_driver->status();
+    if (!status)
+        return { };
+    return status->mode == Mode::Customize ? status->profileId : builtinProfileId(status->mode);
 }
 
 QString ProfileController::activeId() const
 {
-    const std::optional<DriverStatus> &status = m_driver->status();
-    if (!m_driver->isConnected() || !status)
-        return { };
-    return status->mode == Mode::Customize ? status->profileId : builtinProfileId(status->mode);
+    return m_driver->isConnected() ? lastActiveId() : QString();
+}
+
+bool ProfileController::canDelete(const QString &id) const
+{
+    const std::optional<Profile> profile = m_store->profile(id);
+    return profile && profile->isCustom() && id != lastActiveId() && id != m_applyingId;
 }
 
 QString ProfileController::activeName() const
 {
     if (isActiveUnknown())
         return tr("Unknown custom profile");
-    const std::optional<Profile> active = m_store->profile(activeId());
-    return active ? active->name : QString();
+    return nameOf(activeId());
+}
+
+QString ProfileController::nameOf(const QString &id) const
+{
+    const std::optional<Profile> profile = m_store->profile(id);
+    return profile ? profile->name : QString();
 }
 
 bool ProfileController::isActiveUnknown() const
@@ -180,7 +244,7 @@ void ProfileController::onStatus()
 void ProfileController::publish()
 {
     State state { m_applyingId, activeId(), activeName(), isActiveUnknown(), canAddActive(),
-        curvesDiffer() };
+        curvesDiffer(), lastActiveId() };
     if (state == m_published)
         return;
     m_published = std::move(state);

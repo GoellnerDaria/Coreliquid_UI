@@ -4,6 +4,7 @@
 #include "core/DriverClient.h"
 #include "core/DriverState.h"
 #include "core/ProfileController.h"
+#include "core/ProfileDrafts.h"
 #include "core/ProfileStore.h"
 #include "core/ServiceControl.h"
 
@@ -18,6 +19,7 @@
 #include <unistd.h>
 
 #include <functional>
+#include <memory>
 
 using namespace coreliquid;
 using namespace std::chrono_literals;
@@ -119,7 +121,8 @@ struct App {
     DriverClient client;
     DriverState state { &client };
     ProfileStore store;
-    ProfileController controller { &state, &store };
+    ProfileDrafts drafts { &store };
+    ProfileController controller { &state, &store, &drafts };
 };
 
 FanCurves louderCurves()
@@ -589,7 +592,8 @@ private slots:
         DriverClient client(sock());
         DriverState state(&client);
         ProfileStore store(ini());
-        ProfileController controller(&state, &store);
+        ProfileDrafts drafts(&store);
+        ProfileController controller(&state, &store, &drafts);
         QSignalSpy notSaved(&controller, &ProfileController::notSavedByDriver);
         state.start();
         QTRY_VERIFY_WITH_TIMEOUT(state.isConnected(), 3000);
@@ -619,7 +623,8 @@ private slots:
         DriverClient client(sock());
         DriverState state(&client);
         ProfileStore store(ini());
-        ProfileController controller(&state, &store);
+        ProfileDrafts drafts(&store);
+        ProfileController controller(&state, &store, &drafts);
         QSignalSpy failed(&controller, &ProfileController::applyFailed);
         state.start();
         QTRY_VERIFY_WITH_TIMEOUT(state.isConnected(), 3000);
@@ -674,7 +679,8 @@ private slots:
         DriverClient client(sock());
         DriverState state(&client);
         ProfileStore store(ini());
-        ProfileController controller(&state, &store);
+        ProfileDrafts drafts(&store);
+        ProfileController controller(&state, &store, &drafts);
         QSignalSpy failed(&controller, &ProfileController::applyFailed);
         QSignalSpy notSaved(&controller, &ProfileController::notSavedByDriver);
         state.start();
@@ -699,7 +705,8 @@ private slots:
         DriverClient client(sock());
         DriverState state(&client);
         ProfileStore store(ini());
-        ProfileController controller(&state, &store);
+        ProfileDrafts drafts(&store);
+        ProfileController controller(&state, &store, &drafts);
         QSignalSpy failed(&controller, &ProfileController::applyFailed);
         state.start();
         QTRY_VERIFY_WITH_TIMEOUT(state.isConnected(), 3000);
@@ -707,6 +714,271 @@ private slots:
         controller.apply(store.create(QStringLiteral("Night"), defaultFanCurves()));
         QCOMPARE(failed.size(), 1);
         QVERIFY(!daemon.commands.join(QLatin1Char(' ')).contains(QLatin1String("PROFILE")));
+    }
+
+    void savingAppliesOnlyTheActiveProfile()
+    {
+        FakeDaemon daemon(sock());
+        daemon.caps = kCapsCurves;
+        App app(sock(), ini());
+        const QString night = app.store.create(QStringLiteral("Night"), defaultFanCurves());
+        const QString day = app.store.create(QStringLiteral("Day"), defaultFanCurves());
+        daemon.runProfile(night, defaultFanCurves());
+        app.state.start();
+        QTRY_COMPARE_WITH_TIMEOUT(app.controller.activeId(), night, 3000);
+
+        app.drafts.edit(night, louderCurves());
+        app.drafts.edit(day, louderCurves());
+        QTest::qWait(50);
+        QCOMPARE(daemon.writes(), QStringList());
+
+        QVERIFY(app.controller.save(day));
+        QTest::qWait(50);
+        QCOMPARE(daemon.writes(), QStringList());
+        QCOMPARE(*app.store.profile(day)->curves, louderCurves());
+
+        QVERIFY(app.controller.save(night));
+        QTRY_VERIFY_WITH_TIMEOUT(!app.controller.isApplying(), 3000);
+        QCOMPARE(daemon.writes(), QStringList { profileCommand(night, louderCurves()) });
+        QCOMPARE(daemon.curves, louderCurves());
+        QVERIFY(!app.controller.curvesDiffer());
+
+        // Nothing left to save, nothing sent
+        QVERIFY(app.controller.save(night));
+        QTest::qWait(50);
+        QCOMPARE(daemon.writes().size(), 1);
+    }
+
+    void applyingUsesTheSavedVersionUnlessAskedToSave()
+    {
+        FakeDaemon daemon(sock());
+        daemon.caps = kCapsCurves;
+        App app(sock(), ini());
+        const QString id = app.store.create(QStringLiteral("Night"), defaultFanCurves());
+        app.state.start();
+        QTRY_VERIFY_WITH_TIMEOUT(app.state.isConnected(), 3000);
+        app.drafts.edit(id, louderCurves());
+
+        app.controller.apply(id);
+        QTRY_COMPARE_WITH_TIMEOUT(app.controller.activeId(), id, 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(!app.controller.isApplying(), 3000);
+        QCOMPARE(daemon.curves, defaultFanCurves());
+        QVERIFY(app.drafts.has(id));
+
+        app.controller.saveAndApply(id);
+        QTRY_VERIFY_WITH_TIMEOUT(!app.controller.isApplying(), 3000);
+        QCOMPARE(daemon.curves, louderCurves());
+        QVERIFY(!app.drafts.has(id));
+        QCOMPARE(*app.store.profile(id)->curves, louderCurves());
+    }
+
+    void savedButNotAppliedIsReportedAndShowsAsADifference_data()
+    {
+        QTest::addColumn<QString>("change");
+        QTest::addColumn<QString>("status");
+        QTest::addColumn<QString>("caps");
+        QTest::addColumn<QString>("reason");
+        QTest::addColumn<bool>("sent");
+        const QString active = QStringLiteral("OK mode=3 temp=50 profile=night");
+        QTest::newRow("refused") << QStringLiteral("ERR cooler not connected") << active
+                                 << kCapsCurves << QStringLiteral("cooler not connected") << true;
+        QTest::newRow("cooler disconnected") << QStringLiteral("OK") << active + " aio=0"
+                                             << kCapsCurves << QStringLiteral("cooler") << false;
+        QTest::newRow("too old") << QStringLiteral("OK") << active
+                                 << QStringLiteral("OK version=3 curves=1")
+                                 << QStringLiteral("update") << false;
+    }
+
+    void savedButNotAppliedIsReportedAndShowsAsADifference()
+    {
+        QFETCH(QString, change);
+        QFETCH(QString, status);
+        QFETCH(QString, caps);
+        QFETCH(QString, reason);
+        QFETCH(bool, sent);
+        FakeDaemon daemon(sock());
+        daemon.caps = kCapsCurves;
+        App app(sock(), ini(), 200ms);
+        const QString id = QStringLiteral("night");
+        QVERIFY(app.store.add(id, QStringLiteral("Night"), defaultFanCurves()));
+        daemon.runProfile(id, defaultFanCurves());
+        app.state.start();
+        QTRY_COMPARE_WITH_TIMEOUT(app.controller.activeId(), id, 3000);
+        app.drafts.edit(id, louderCurves());
+        daemon.handler = [&](const QString &command) {
+            if (command == QLatin1String("STATUS"))
+                return status;
+            if (command == QLatin1String("CAPS"))
+                return caps;
+            return command.startsWith(QLatin1String("PROFILE ")) ? change : QString();
+        };
+        if (caps != kCapsCurves) {
+            // An update restarts the daemon, which is when it is asked again
+            daemon.silent = true;
+            app.state.pollNow();
+            QTRY_VERIFY_WITH_TIMEOUT(!app.state.isConnected(), 6000);
+            daemon.silent = false;
+        }
+        QSignalSpy polled(&app.state, &DriverState::statusChanged);
+        app.state.pollNow();
+        QVERIFY(polled.wait(3000));
+
+        QSignalSpy failed(&app.controller, &ProfileController::applyFailed);
+        QVERIFY(app.controller.save(id));
+        QTRY_COMPARE_WITH_TIMEOUT(failed.size(), 1, 3000);
+        QCOMPARE(failed[0][0].toString(), QStringLiteral("Night"));
+        QVERIFY2(failed[0][1].toString().contains(reason), qPrintable(failed[0][1].toString()));
+        QCOMPARE(failed[0][2].toBool(), true);
+        QCOMPARE(daemon.writes().size(), sent ? 1 : 0);
+        QVERIFY(!app.drafts.has(id));
+        QCOMPARE(*app.store.profile(id)->curves, louderCurves());
+
+        // Whatever was in the way, the difference shows once it is gone
+        daemon.handler = nullptr;
+        polled.clear();
+        app.state.pollNow();
+        QVERIFY(polled.wait(3000));
+        if (caps != kCapsCurves) {
+            app.state.pollNow();
+            QVERIFY(polled.wait(3000));
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(app.controller.curvesDiffer(), 3000);
+        app.controller.apply(id);
+        QTRY_VERIFY_WITH_TIMEOUT(!app.controller.curvesDiffer(), 3000);
+        QCOMPARE(daemon.curves, louderCurves());
+    }
+
+    void savingWhileTheDriverIsGoneSaysItIsNotRunning()
+    {
+        auto daemon = std::make_unique<FakeDaemon>(sock());
+        daemon->caps = kCapsCurves;
+        App app(sock(), ini());
+        const QString id = app.store.create(QStringLiteral("Night"), defaultFanCurves());
+        daemon->runProfile(id, defaultFanCurves());
+        app.state.start();
+        QTRY_COMPARE_WITH_TIMEOUT(app.controller.activeId(), id, 3000);
+        app.drafts.edit(id, louderCurves());
+        daemon.reset();
+        app.state.pollNow();
+        QTRY_VERIFY_WITH_TIMEOUT(!app.state.isConnected(), 3000);
+
+        QSignalSpy failed(&app.controller, &ProfileController::applyFailed);
+        QVERIFY(app.controller.save(id));
+        QCOMPARE(failed.size(), 1);
+        QCOMPARE(failed[0][2].toBool(), true);
+
+        daemon = std::make_unique<FakeDaemon>(sock());
+        daemon->caps = kCapsCurves;
+        daemon->runProfile(id, defaultFanCurves());
+        app.state.pollNow();
+        QTRY_VERIFY_WITH_TIMEOUT(app.controller.curvesDiffer(), 3000);
+        QCOMPARE(daemon->writes(), QStringList());
+    }
+
+    void unwritableSettingsStopSaveAndApply()
+    {
+        if (geteuid() == 0)
+            QSKIP("root can write anywhere");
+        FakeDaemon daemon(sock());
+        daemon.caps = kCapsCurves;
+        App app(sock(), ini());
+        const QString id = app.store.create(QStringLiteral("Night"), defaultFanCurves());
+        app.state.start();
+        QTRY_VERIFY_WITH_TIMEOUT(app.state.isConnected(), 3000);
+        app.drafts.edit(id, louderCurves());
+
+        QFile::setPermissions(ini(), QFile::ReadOwner);
+        app.controller.saveAndApply(id);
+        const bool saved = app.controller.save(id);
+        QFile::setPermissions(ini(), QFile::ReadOwner | QFile::WriteOwner);
+        QVERIFY(!saved);
+        QVERIFY(app.drafts.has(id));
+        QTest::qWait(50);
+        QCOMPARE(daemon.writes(), QStringList());
+    }
+
+    void whatCannotBeAppliedIsNotSavedByApplying()
+    {
+        App app(sock() + QStringLiteral(".gone"), ini());
+        const QString id = app.store.create(QStringLiteral("Night"), defaultFanCurves());
+        app.drafts.edit(id, louderCurves());
+        QSignalSpy failed(&app.controller, &ProfileController::applyFailed);
+        app.controller.saveAndApply(id);
+        QCOMPARE(failed.size(), 1);
+        QCOMPARE(failed[0][2].toBool(), false);
+        QVERIFY(app.drafts.has(id));
+    }
+
+    void savingDuringAnApplyEndsWithTheSavedCurves()
+    {
+        FakeDaemon daemon(sock());
+        daemon.caps = kCapsCurves;
+        App app(sock(), ini());
+        const QString id = app.store.create(QStringLiteral("Night"), defaultFanCurves());
+        app.state.start();
+        QTRY_VERIFY_WITH_TIMEOUT(app.state.isConnected(), 3000);
+        QSignalSpy failed(&app.controller, &ProfileController::applyFailed);
+
+        app.controller.apply(id);
+        app.drafts.edit(id, louderCurves());
+        QVERIFY(app.controller.save(id));
+        QTRY_VERIFY_WITH_TIMEOUT(!app.controller.isApplying(), 3000);
+        QCOMPARE(daemon.curves, louderCurves());
+
+        // Another one takes over, so the saved one is none of the driver's business
+        app.controller.apply(builtinProfileId(Mode::Silent));
+        app.drafts.edit(id, defaultFanCurves());
+        QVERIFY(app.controller.save(id));
+        QTRY_VERIFY_WITH_TIMEOUT(!app.controller.isApplying(), 3000);
+        QCOMPARE(daemon.mode, 0);
+        QCOMPARE(daemon.writes().size(), 3);
+        QCOMPARE(failed.size(), 0);
+    }
+
+    void draftOutlivesAChangeFromOutside()
+    {
+        FakeDaemon daemon(sock());
+        daemon.caps = kCapsCurves;
+        App app(sock(), ini());
+        const QString id = app.store.create(QStringLiteral("Night"), defaultFanCurves());
+        daemon.runProfile(id, defaultFanCurves());
+        app.state.start();
+        QTRY_COMPARE_WITH_TIMEOUT(app.controller.activeId(), id, 3000);
+        app.drafts.edit(id, louderCurves());
+
+        daemon.mode = 1;
+        app.state.pollNow();
+        QTRY_COMPARE_WITH_TIMEOUT(app.controller.activeId(), builtinProfileId(Mode::Balance), 3000);
+        QCOMPARE(app.drafts.curves(id), louderCurves());
+        QVERIFY(app.controller.save(id));
+        QTest::qWait(50);
+        QCOMPARE(daemon.writes(), QStringList());
+    }
+
+    void activeProfileCannotBeDeleted()
+    {
+        auto daemon = std::make_unique<FakeDaemon>(sock());
+        daemon->caps = kCapsCurves;
+        App app(sock(), ini());
+        const QString id = app.store.create(QStringLiteral("Night"), defaultFanCurves());
+        QVERIFY(app.controller.canDelete(id));
+        QVERIFY(!app.controller.canDelete(builtinProfileId(Mode::Smart)));
+        daemon->runProfile(id, defaultFanCurves());
+        app.state.start();
+        QTRY_COMPARE_WITH_TIMEOUT(app.controller.activeId(), id, 3000);
+        QVERIFY(!app.controller.canDelete(id));
+
+        app.controller.apply(builtinProfileId(Mode::Smart));
+        QTRY_VERIFY_WITH_TIMEOUT(app.controller.canDelete(id), 3000);
+        app.controller.apply(id);
+        QVERIFY(!app.controller.canDelete(id)); // On its way already
+        QTRY_VERIFY_WITH_TIMEOUT(!app.controller.isApplying(), 3000);
+
+        // The driver will come back with it
+        daemon.reset();
+        app.state.pollNow();
+        QTRY_VERIFY_WITH_TIMEOUT(!app.state.isConnected(), 3000);
+        QVERIFY(!app.controller.canDelete(id));
     }
 };
 

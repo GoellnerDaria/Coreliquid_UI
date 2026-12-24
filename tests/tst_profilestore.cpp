@@ -58,7 +58,7 @@ private slots:
         QCOMPARE(profile->mode, Mode::Customize);
     }
 
-    void updateRenameDuplicateDelete()
+    void updateRenameDelete()
     {
         ProfileStore store(file());
         const QString id = store.create(QStringLiteral("A"), defaultFanCurves());
@@ -71,13 +71,12 @@ private slots:
         QVERIFY(store.updateCurves(id, changed));
         QCOMPARE(*store.profile(id)->curves, changed);
 
-        const QString copy = store.duplicate(id, QStringLiteral("C"));
-        QVERIFY(!copy.isEmpty() && copy != id);
-        QCOMPARE(*store.profile(copy)->curves, changed);
+        const QString other = store.create(QStringLiteral("C"), changed);
+        QVERIFY(!other.isEmpty() && other != id);
 
         QVERIFY(store.remove(id));
         QVERIFY(!store.profile(id));
-        QVERIFY(store.profile(copy));
+        QVERIFY(store.profile(other));
     }
 
     void invalidCurvesAreRefused()

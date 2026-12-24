@@ -33,6 +33,15 @@ public:
     /// Forgets a drag or a typed value that isn't finished.
     void cancelEdit();
 
+    /// Takes a typed value as if it had been left, and forgets a drag.
+    void finishEdit();
+
+    /// A value is being typed that would change the curves.
+    bool hasUnfinishedEntry() const;
+
+    /// Moves the focus there, unless the curves can only be looked at.
+    void focusChart();
+
     /// The curves can only be looked at.
     void setReadOnly(bool readOnly);
 
@@ -42,6 +51,8 @@ public:
 signals:
     /// The user has moved a point. The curves are always valid.
     void edited(const FanCurves &curves);
+    /// hasUnfinishedEntry() may have changed.
+    void entryChanged();
 
 private:
     QWidget *createSwitch();

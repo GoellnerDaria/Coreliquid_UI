@@ -3,20 +3,22 @@
 #include "core/DriverState.h"
 #include "core/Problems.h"
 #include "core/ProfileController.h"
+#include "core/ProfileDrafts.h"
 #include "core/ProfileStore.h"
+#include "ui/Outcomes.h"
 
 #include <QActionGroup>
-#include <QCoreApplication>
 #include <QGuiApplication>
 #include <QIcon>
 
 namespace coreliquid {
 
-TrayController::TrayController(DriverState *driver, ProfileStore *store,
+TrayController::TrayController(DriverState *driver, ProfileStore *store, ProfileDrafts *drafts,
     ProfileController *controller, ProblemMonitor *problems, QObject *parent)
     : QObject(parent)
     , m_driver(driver)
     , m_store(store)
+    , m_drafts(drafts)
     , m_controller(controller)
     , m_problems(problems)
 {
@@ -32,13 +34,14 @@ TrayController::TrayController(DriverState *driver, ProfileStore *store,
     connect(driver, &DriverState::healthChanged, this, &TrayController::onHealthChanged);
     connect(driver, &DriverState::capsChanged, this, &TrayController::rebuildMenu);
     connect(store, &ProfileStore::changed, this, &TrayController::rebuildMenu);
+    connect(drafts, &ProfileDrafts::idsChanged, this, &TrayController::rebuildMenu);
     connect(controller, &ProfileController::stateChanged, this, [this] {
         refreshToolTip();
         rebuildMenu();
     });
     connect(controller, &ProfileController::applyFailed, this,
-        [this](const QString &name, const QString &reason) {
-            notify(tr("Could not apply “%1”").arg(name), reason);
+        [this](const QString &name, const QString &reason, bool justSaved) {
+            notify(applyFailedTitle(name, justSaved), reason);
         });
     connect(problems, &ProblemMonitor::changed, this, [this] {
         refreshToolTip();
@@ -69,7 +72,9 @@ void TrayController::rebuildMenu()
     auto *group = new QActionGroup(&m_menu);
     const QVector<Profile> profiles = m_store->profiles();
     for (const Profile &profile : profiles) {
-        QAction *action = m_menu.addAction(profile.name);
+        // The changes can't be seen from here, so they aren't applied either
+        QAction *action = m_menu.addAction(
+            m_drafts->has(profile.id) ? tr("%1 (saved version)").arg(profile.name) : profile.name);
         action->setCheckable(true);
         action->setChecked(profile.id == m_controller->activeId());
         action->setEnabled(m_controller->cannotApplyReason(profile).isEmpty());
@@ -79,7 +84,7 @@ void TrayController::rebuildMenu()
     }
 
     m_menu.addSeparator();
-    m_menu.addAction(tr("Quit"), qApp, &QCoreApplication::quit);
+    m_menu.addAction(tr("Quit"), this, &TrayController::quitRequested);
 }
 
 void TrayController::refreshToolTip()

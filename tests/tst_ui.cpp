@@ -5,11 +5,13 @@
 #include "core/DriverState.h"
 #include "core/Problems.h"
 #include "core/ProfileController.h"
+#include "core/ProfileDrafts.h"
 #include "core/ProfileStore.h"
 #include "core/ServiceControl.h"
 #include "ui/CurveChart.h"
 #include "ui/ErrorBanner.h"
 #include "ui/MainWindow.h"
+#include "ui/QuitController.h"
 #include "ui/Theme.h"
 #include "ui/TrayController.h"
 
@@ -18,12 +20,14 @@
 #include <QAction>
 #include <QApplication>
 #include <QDialog>
+#include <QFile>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QMenu>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QScrollArea>
@@ -36,6 +40,8 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QToolButton>
+
+#include <unistd.h>
 
 #include <cmath>
 #include <memory>
@@ -55,6 +61,10 @@ public:
             QLocalSocket *client = m_server.nextPendingConnection();
             connect(client, &QLocalSocket::readyRead, this, [this, client] {
                 const QByteArray command = client->readAll().trimmed();
+                if (command.startsWith("PROFILE ") || command.startsWith("MODE "))
+                    changes << command;
+                if (command.startsWith("PROFILE ") && change.startsWith("OK"))
+                    active = "mode=3 profile=" + command.split(' ').at(1);
                 client->write(command == "CAPS"   ? caps.toLatin1()
                         : command == "STATUS"     ? "OK " + active + " temp=" + temperature + speeds
                         : command == "GETPROFILE" ? stored
@@ -73,6 +83,7 @@ public:
     QByteArray speeds = " pump=1694 fan1=1000 fan2=1001 fan3=1002 wbfan=589";
     QByteArray stored = "ERR no profile configured";
     QByteArray change = "OK"; ///< The answer to MODE and PROFILE
+    QByteArrayList changes; ///< Every MODE and PROFILE so far
 
 private:
     QLocalServer m_server;
@@ -150,9 +161,88 @@ struct App {
     DriverState state { &client };
     ServiceControl service;
     ProfileStore store;
-    ProfileController controller { &state, &store };
+    ProfileDrafts drafts { &store };
+    ProfileController controller { &state, &store, &drafts };
     ProblemMonitor problems { &state };
-    MainWindow window { &state, &service, &store, &controller, &problems };
+    MainWindow window { &state, &service, &store, &drafts, &controller, &problems };
+    TrayController tray { &state, &store, &drafts, &controller, &problems };
+    bool sessionEnds = false;
+    QuitController quit { &drafts, &controller, &window, [this] { return sessionEnds; } };
+    QMetaObject::Connection trayQuit
+        = QObject::connect(&tray, &TrayController::quitRequested, &quit, &QuitController::request);
+};
+
+FanCurves louderCurves()
+{
+    FanCurves curves = defaultFanCurves();
+    curves.radiator[0].duty = 44;
+    return curves;
+}
+
+/// An App whose saved profile "Night" is active and selected, and one more, "Day".
+struct NightApp : App {
+    NightApp(const QTemporaryDir &dir, const char *settings)
+        : App(dir, settings)
+        , file(dir.filePath(QString::fromLatin1(settings)))
+    {
+        night = store.create(QStringLiteral("Night"), defaultFanCurves());
+        day = store.create(QStringLiteral("Day"), defaultFanCurves());
+        daemon.active = "mode=3 profile=" + night.toLatin1();
+        daemon.stored = storedProfile(night.toLatin1(), defaultFanCurves());
+    }
+
+    bool start()
+    {
+        return App::start() && QTest::qWaitForWindowActive(&window)
+            && QTest::qWaitFor([this] { return list()->currentItem()->text() == "Night"; });
+    }
+
+    QListWidget *list() const { return window.findChild<QListWidget *>(); }
+    CurveChart *chart() const { return window.findChild<CurveChart *>(); }
+    QSpinBox *temperature() const { return window.findChild<QSpinBox *>(); }
+    QPushButton *button(const char *text)
+    {
+        return labelWith<QPushButton>(window, QString::fromLatin1(text));
+    }
+    bool shows(const char *text)
+    {
+        const auto *label = labelWith<QLabel>(window, QString::fromUtf8(text));
+        return label && label->isVisible();
+    }
+    QPoint rowOf(const char *name) const
+    {
+        const auto *item = list()->findItems(QString::fromLatin1(name), Qt::MatchExactly).first();
+        return list()->visualItemRect(item).center();
+    }
+    void click(QWidget *widget) { QTest::mouseClick(widget, Qt::LeftButton); }
+    /// Leaves the value unfinished: no Enter, and the focus stays.
+    void type(const char *value)
+    {
+        temperature()->setFocus();
+        temperature()->selectAll();
+        QTest::keyClicks(temperature(), QString::fromLatin1(value));
+    }
+    QMessageBox *question() const
+    {
+        return qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+    }
+    void answer(const char *text)
+    {
+        click(labelWith<QPushButton>(*question(), QLatin1String(text)));
+    }
+    bool settle()
+    {
+        return QTest::qWaitFor([this] { return !controller.isApplying(); }, 3000);
+    }
+    void setWritable(bool writable) const
+    {
+        QFile::setPermissions(
+            file, writable ? QFile::ReadOwner | QFile::WriteOwner : QFile::ReadOwner);
+    }
+
+    QString file;
+    QString night;
+    QString day;
 };
 
 double contrast(const QColor &a, const QColor &b)
@@ -287,9 +377,10 @@ private slots:
         DriverState state(&client);
         ServiceControl service;
         ProfileStore store(m_dir.filePath(QStringLiteral("a.ini")));
-        ProfileController controller(&state, &store);
+        ProfileDrafts drafts(&store);
+        ProfileController controller(&state, &store, &drafts);
         ProblemMonitor problems(&state);
-        MainWindow window(&state, &service, &store, &controller, &problems);
+        MainWindow window(&state, &service, &store, &drafts, &controller, &problems);
         window.show();
         QSignalSpy failed(&state, &DriverState::pollFailed);
         state.start();
@@ -309,9 +400,10 @@ private slots:
         DriverState state(&client);
         ServiceControl service;
         ProfileStore store(m_dir.filePath(QStringLiteral("b.ini")));
-        ProfileController controller(&state, &store);
+        ProfileDrafts drafts(&store);
+        ProfileController controller(&state, &store, &drafts);
         ProblemMonitor problems(&state);
-        MainWindow window(&state, &service, &store, &controller, &problems);
+        MainWindow window(&state, &service, &store, &drafts, &controller, &problems);
         window.show();
         state.start();
         QTRY_VERIFY_WITH_TIMEOUT(state.isConnected(), 3000);
@@ -347,14 +439,14 @@ private slots:
         QVERIFY(!labelWith<QLabel>(app.window, QStringLiteral("Read-only")));
     }
 
-    void finishedEditIsSavedAndNothingElse()
+    void finishedEditBecomesADraftAndNothingElse()
     {
         App app(m_dir, "t.ini");
         const QString id = app.store.create(QStringLiteral("Night"), defaultFanCurves());
         const QString other = app.store.create(QStringLiteral("Other"), defaultFanCurves());
         app.daemon.active = "mode=3 profile=" + id.toLatin1();
         QVERIFY(app.start());
-        const auto saved = [&app](const QString &of) { return app.store.profile(of)->curves; };
+        const auto draft = [&app](const QString &of) { return app.drafts.curves(of); };
 
         auto *chart = app.window.findChild<CurveChart *>();
         const QPoint start = chart->pointPosition(1).toPoint();
@@ -368,9 +460,9 @@ private slots:
         app.daemon.temperature = "61";
         QVERIFY(app.poll());
         QCOMPARE(chart->curves(), dragged);
-        QCOMPARE(saved(id), defaultFanCurves());
+        QCOMPARE(draft(id), defaultFanCurves());
         QTest::mouseRelease(chart, Qt::LeftButton, { }, to.toPoint());
-        QCOMPARE(saved(id), dragged);
+        QCOMPARE(draft(id), dragged);
 
         auto *temperature = app.window.findChild<QSpinBox *>();
         temperature->setFocus();
@@ -378,16 +470,22 @@ private slots:
         QTest::keyClicks(temperature, QStringLiteral("3"));
         QVERIFY(app.poll());
         QTest::keyClicks(temperature, QStringLiteral("7"));
-        QCOMPARE(saved(id), dragged);
+        QCOMPARE(draft(id), dragged);
 
         // Leaving for another profile finishes the entry, in the profile it was made in
         auto *list = app.window.findChild<QListWidget *>();
         QTest::mouseClick(list->viewport(), Qt::LeftButton, { },
             list->visualItemRect(list->item(list->count() - 1)).center());
-        QCOMPARE(saved(id)->radiator[1].temperature, 37);
-        QCOMPARE(saved(other), defaultFanCurves());
+        QCOMPARE(draft(id)->radiator[1].temperature, 37);
+        QCOMPARE(draft(other), defaultFanCurves());
         QCOMPARE(chart->curves(), defaultFanCurves());
         QCOMPARE(chart->selectedPoint(), 1);
+
+        // It is still there on the way back, and nothing was stored or sent
+        QTest::keyClick(list, Qt::Key_Up);
+        QCOMPARE(chart->curves(), *draft(id));
+        QCOMPARE(app.store.profile(id)->curves, defaultFanCurves());
+        QCOMPARE(app.daemon.changes, QByteArrayList());
     }
 
     void changeTheDriverCouldNotSaveIsExplained()
@@ -398,9 +496,10 @@ private slots:
         DriverState state(&client);
         ServiceControl service;
         ProfileStore store(m_dir.filePath(QStringLiteral("d.ini")));
-        ProfileController controller(&state, &store);
+        ProfileDrafts drafts(&store);
+        ProfileController controller(&state, &store, &drafts);
         ProblemMonitor problems(&state);
-        MainWindow window(&state, &service, &store, &controller, &problems);
+        MainWindow window(&state, &service, &store, &drafts, &controller, &problems);
         window.show();
         state.start();
         QTRY_VERIFY_WITH_TIMEOUT(state.isConnected(), 3000);
@@ -427,9 +526,10 @@ private slots:
         ProfileStore store(m_dir.filePath(QStringLiteral("c.ini")));
         const QString id = store.create(QStringLiteral("Night"), defaultFanCurves());
         daemon.active = "mode=3 profile=" + id.toLatin1();
-        ProfileController controller(&state, &store);
+        ProfileDrafts drafts(&store);
+        ProfileController controller(&state, &store, &drafts);
         ProblemMonitor problems(&state);
-        MainWindow window(&state, &service, &store, &controller, &problems);
+        MainWindow window(&state, &service, &store, &drafts, &controller, &problems);
         window.show();
         state.start();
         QTRY_VERIFY_WITH_TIMEOUT(state.isConnected(), 3000);
@@ -450,10 +550,11 @@ private slots:
         DriverState state(&client);
         ServiceControl service;
         ProfileStore store(m_dir.filePath(QStringLiteral("e.ini")));
-        ProfileController controller(&state, &store);
+        ProfileDrafts drafts(&store);
+        ProfileController controller(&state, &store, &drafts);
         ProblemMonitor problems(&state);
-        MainWindow window(&state, &service, &store, &controller, &problems);
-        TrayController tray(&state, &store, &controller, &problems);
+        MainWindow window(&state, &service, &store, &drafts, &controller, &problems);
+        TrayController tray(&state, &store, &drafts, &controller, &problems);
         window.show();
         state.start();
         QTRY_VERIFY_WITH_TIMEOUT(state.isConnected(), 3000);
@@ -480,9 +581,10 @@ private slots:
         DriverState state(&client);
         ServiceControl service;
         ProfileStore store(m_dir.filePath(QStringLiteral("f.ini")));
-        ProfileController controller(&state, &store);
+        ProfileDrafts drafts(&store);
+        ProfileController controller(&state, &store, &drafts);
         ProblemMonitor problems(&state);
-        MainWindow window(&state, &service, &store, &controller, &problems);
+        MainWindow window(&state, &service, &store, &drafts, &controller, &problems);
         window.show();
         state.start();
         QTRY_VERIFY_WITH_TIMEOUT(state.isConnected(), 3000);
@@ -510,9 +612,10 @@ private slots:
         const QByteArray id = store.create(QStringLiteral("Night"), defaultFanCurves()).toLatin1();
         daemon.active = "mode=3 profile=" + id;
         daemon.stored = storedProfile(id, running);
-        ProfileController controller(&state, &store);
+        ProfileDrafts drafts(&store);
+        ProfileController controller(&state, &store, &drafts);
         ProblemMonitor problems(&state);
-        MainWindow window(&state, &service, &store, &controller, &problems);
+        MainWindow window(&state, &service, &store, &drafts, &controller, &problems);
         window.show();
         state.start();
         auto *apply = labelWith<QPushButton>(window, QStringLiteral("Apply saved version"));
@@ -532,10 +635,11 @@ private slots:
         DriverState state(&client);
         ServiceControl service;
         ProfileStore store(m_dir.filePath(QStringLiteral("h.ini")));
-        ProfileController controller(&state, &store);
+        ProfileDrafts drafts(&store);
+        ProfileController controller(&state, &store, &drafts);
         ProblemMonitor problems(&state);
-        MainWindow window(&state, &service, &store, &controller, &problems);
-        TrayController tray(&state, &store, &controller, &problems);
+        MainWindow window(&state, &service, &store, &drafts, &controller, &problems);
+        TrayController tray(&state, &store, &drafts, &controller, &problems);
         QSignalSpy notified(&tray, &TrayController::notified);
         QSignalSpy polled(&state, &DriverState::statusChanged);
         window.show();
@@ -579,10 +683,11 @@ private slots:
         DriverState state(&client);
         ServiceControl service;
         ProfileStore store(m_dir.filePath(QStringLiteral("i.ini")));
-        ProfileController controller(&state, &store);
+        ProfileDrafts drafts(&store);
+        ProfileController controller(&state, &store, &drafts);
         ProblemMonitor problems(&state);
-        MainWindow window(&state, &service, &store, &controller, &problems);
-        TrayController tray(&state, &store, &controller, &problems);
+        MainWindow window(&state, &service, &store, &drafts, &controller, &problems);
+        TrayController tray(&state, &store, &drafts, &controller, &problems);
         QSignalSpy notified(&tray, &TrayController::notified);
         QSignalSpy polled(&state, &DriverState::statusChanged);
         window.show();
@@ -870,6 +975,373 @@ private slots:
                         && button->height() >= button->sizeHint().height(),
                     qPrintable(button->text()));
         }
+    }
+
+    void buttonsFollowTheDraft()
+    {
+        NightApp app(m_dir, "d1.ini");
+        QVERIFY(app.start());
+        auto *save = app.button("Save");
+        auto *discard = app.button("Discard");
+        auto *apply = app.button("Apply");
+        QVERIFY(save->isVisible() && !save->isEnabled());
+        QVERIFY(discard->isVisible() && !discard->isEnabled());
+
+        app.chart()->setFocus();
+        QTest::keyClick(app.chart(), Qt::Key_Up);
+        QVERIFY(save->isEnabled() && discard->isEnabled());
+        QCOMPARE(apply->text(), QStringLiteral("Save and apply"));
+
+        discard->setFocus();
+        QTest::keyClick(discard, Qt::Key_Space);
+        QCOMPARE(app.chart()->curves(), defaultFanCurves());
+        QVERIFY(!save->isEnabled() && !discard->isEnabled());
+        QCOMPARE(apply->text(), QStringLiteral("Apply"));
+        // Not on Apply, which a second press of Space would then trigger
+        QCOMPARE(app.window.focusWidget(), app.chart());
+        QCOMPARE(app.daemon.changes, QByteArrayList());
+
+        QTest::keyClick(app.chart(), Qt::Key_Up);
+        const FanCurves louder = app.chart()->curves();
+        app.click(save);
+        QVERIFY(!save->isEnabled());
+        QCOMPARE(app.store.profile(app.night)->curves, louder);
+        QVERIFY(app.settle());
+        QCOMPARE(
+            app.daemon.changes, QByteArrayList { profileCommand(app.night, louder).toLatin1() });
+
+        // Elsewhere, Save only saves, and Apply does both
+        app.list()->setFocus();
+        QTest::keyClick(app.list(), Qt::Key_Down);
+        app.drafts.edit(app.day, louderCurves());
+        app.click(save);
+        QCOMPARE(app.store.profile(app.day)->curves, louderCurves());
+        app.drafts.edit(app.day, defaultFanCurves());
+        app.click(apply);
+        QVERIFY(app.settle());
+        QCOMPARE(app.store.profile(app.day)->curves, defaultFanCurves());
+        QCOMPARE(app.daemon.changes.size(), 2);
+        QCOMPARE(app.daemon.changes.last(), profileCommand(app.day, defaultFanCurves()).toLatin1());
+
+        QTest::keyClick(app.list(), Qt::Key_Home);
+        QVERIFY(!save->isVisible() && !discard->isVisible());
+    }
+
+    void typedValueCountsForEveryAction_data()
+    {
+        QTest::addColumn<QByteArray>("action");
+        for (const char *action : { "Save", "Save by click()", "Save and apply", "select", "quit" })
+            QTest::newRow(action) << QByteArray(action);
+    }
+
+    void typedValueCountsForEveryAction()
+    {
+        QFETCH(QByteArray, action);
+        NightApp app(m_dir, "d2.ini");
+        QVERIFY(app.start());
+        app.type("33");
+        // The buttons offer it before it is finished
+        QVERIFY(app.button("Save")->isEnabled());
+        QVERIFY(app.button("Save and apply"));
+
+        if (action == "Save")
+            app.click(app.button("Save"));
+        else if (action == "Save by click()")
+            app.button("Save")->click();
+        else if (action == "Save and apply")
+            app.click(app.button("Save and apply"));
+        else if (action == "select")
+            app.list()->setCurrentRow(1);
+        else
+            app.quit.request();
+
+        QCOMPARE(app.drafts.curves(app.night)->radiator[0].temperature, 33);
+        QCOMPARE(app.drafts.has(app.night), action == "select" || action == "quit");
+        QCOMPARE(app.question() != nullptr, action == "quit");
+        app.settle();
+    }
+
+    void typedValueCanBeDiscardedAndAppliesNoChangeWithoutOne()
+    {
+        NightApp app(m_dir, "d3.ini");
+        QVERIFY(app.start());
+        app.type("33");
+        app.click(app.button("Discard"));
+        QVERIFY(!app.drafts.has(app.night));
+        QCOMPARE(app.temperature()->value(), 30);
+
+        // Neither an empty field nor the value it had is a change
+        app.type("33");
+        app.temperature()->selectAll();
+        QTest::keyClick(app.temperature(), Qt::Key_Backspace);
+        QVERIFY(!app.button("Save")->isEnabled());
+        QTest::keyClicks(app.temperature(), QStringLiteral("30"));
+        QVERIFY(!app.button("Save")->isEnabled());
+    }
+
+    void unsavedChangesAreMarkedInTheList_data()
+    {
+        QTest::addColumn<bool>("dark");
+        QTest::newRow("light") << false;
+        QTest::newRow("dark") << true;
+    }
+
+    void unsavedChangesAreMarkedInTheList()
+    {
+        QFETCH(bool, dark);
+        const auto restore = qScopeGuard([] { useScheme(false); });
+        useScheme(dark);
+        NightApp app(m_dir, dark ? "d4.ini" : "d5.ini");
+        QVERIFY(app.start());
+        QTest::qWait(50); // Until the rows have their final place
+        // Where the dot belongs, right of the name
+        const auto contrastRightOf = [&app](const char *name) {
+            QRect row = app.list()->visualItemRect(
+                app.list()->findItems(QString::fromLatin1(name), Qt::MatchExactly).first());
+            row.setLeft(row.right() - app.list()->fontMetrics().height() - 4);
+            // The list has no background of its own
+            row.translate(app.list()->viewport()->mapTo(&app.window, QPoint()));
+            return contrastIn(app.window.grab().toImage(), row.adjusted(0, 6, -6, -6));
+        };
+        QVERIFY(contrastRightOf("Night") < 1.2);
+        QVERIFY(contrastRightOf("Day") < 1.2);
+        app.drafts.edit(app.night, louderCurves());
+        app.drafts.edit(app.day, louderCurves());
+        QCOMPARE_GE(contrastRightOf("Night"), 4.5);
+        QCOMPARE_GE(contrastRightOf("Day"), 4.5);
+
+        QAccessibleInterface *spoken = QAccessible::queryAccessibleInterface(app.list());
+        QCOMPARE(spoken->child(7)->text(QAccessible::Name),
+            QStringLiteral("Night, active, unsaved changes"));
+        QCOMPARE(spoken->child(8)->text(QAccessible::Name), QStringLiteral("Day, unsaved changes"));
+        app.drafts.discard(app.day);
+        QCOMPARE(spoken->child(8)->text(QAccessible::Name), QStringLiteral("Day"));
+        QVERIFY(contrastRightOf("Day") < 1.2);
+    }
+
+    void doubleClickAppliesWhatIsShownAndTheTrayWhatIsSaved()
+    {
+        NightApp app(m_dir, "d6.ini");
+        QVERIFY(app.start());
+        app.drafts.edit(app.day, louderCurves());
+        QVERIFY(!trayAction(app.tray, QStringLiteral("Day")));
+        trayAction(app.tray, QStringLiteral("Day (saved version)"))->trigger();
+        QVERIFY(app.settle());
+        QCOMPARE(app.daemon.changes,
+            QByteArrayList { profileCommand(app.day, defaultFanCurves()).toLatin1() });
+        QVERIFY(app.drafts.has(app.day));
+
+        QTest::mouseClick(app.list()->viewport(), Qt::LeftButton, { }, app.rowOf("Day"));
+        QTest::mouseDClick(app.list()->viewport(), Qt::LeftButton, { }, app.rowOf("Day"));
+        QVERIFY(app.settle());
+        QCOMPARE(app.daemon.changes.size(), 2);
+        QCOMPARE(app.daemon.changes.last(), profileCommand(app.day, louderCurves()).toLatin1());
+        QVERIFY(!app.drafts.has(app.day));
+        QVERIFY(trayAction(app.tray, QStringLiteral("Day")));
+    }
+
+    void savedVersionFromTheNoteKeepsTheDraft()
+    {
+        NightApp app(m_dir, "d7.ini");
+        FanCurves running = defaultFanCurves();
+        running.pump[0].duty = 90;
+        app.daemon.stored = storedProfile(app.night.toLatin1(), running);
+        QVERIFY(app.start());
+        QTRY_VERIFY(app.button("Apply saved version")->isVisible());
+        app.drafts.edit(app.night, louderCurves());
+        app.click(app.button("Apply saved version"));
+        QVERIFY(app.settle());
+        QCOMPARE(app.daemon.changes,
+            QByteArrayList { profileCommand(app.night, defaultFanCurves()).toLatin1() });
+        QCOMPARE(app.chart()->curves(), louderCurves());
+        QVERIFY(app.drafts.has(app.night));
+    }
+
+    void savedButNotRunningIsExplained()
+    {
+        NightApp app(m_dir, "d8.ini");
+        QVERIFY(app.start());
+        QSignalSpy notified(&app.tray, &TrayController::notified);
+        app.daemon.change = "ERR cooler not connected";
+        app.drafts.edit(app.night, louderCurves());
+        app.click(app.button("Save"));
+        QTRY_VERIFY(app.shows("“Night” is saved but not running yet: cooler not connected"));
+        QCOMPARE(notified.size(), 1);
+        QCOMPARE(notified[0][0].toString(), QStringLiteral("“Night” is saved but not running yet"));
+        QTRY_VERIFY(app.shows("differ from the ones saved"));
+        grab(app.window, "saved-not-running");
+    }
+
+    void unwritableSettingsAreExplained()
+    {
+        if (geteuid() == 0)
+            QSKIP("root can write anywhere");
+        NightApp app(m_dir, "d9.ini");
+        const auto restore = qScopeGuard([&app] { app.setWritable(true); });
+        QVERIFY(app.start());
+        app.drafts.edit(app.night, louderCurves());
+        app.setWritable(false);
+        app.click(app.button("Save"));
+        QVERIFY(app.shows("could not be saved"));
+        QVERIFY(app.button("Save")->isEnabled());
+        QCOMPARE(app.chart()->curves(), louderCurves());
+        QCOMPARE(app.daemon.changes, QByteArrayList());
+
+        // Quitting must not lose it either, even if nobody is looking at the window
+        app.window.hide();
+        QSignalSpy confirmed(&app.quit, &QuitController::confirmed);
+        app.quit.request();
+        app.answer("Save");
+        QTest::qWait(50);
+        QCOMPARE(confirmed.size(), 0);
+        QVERIFY(app.window.isVisible());
+        QVERIFY(app.shows("could not be saved"));
+        QVERIFY(app.drafts.has(app.night));
+
+        app.setWritable(true);
+        app.click(app.button("Save"));
+        QVERIFY(!app.shows("could not be saved"));
+        QVERIFY(app.settle());
+    }
+
+    void activeProfileCannotBeDeleted()
+    {
+        NightApp app(m_dir, "da.ini");
+        QVERIFY(app.start());
+        const auto remove = [&app]() -> QAction * {
+            for (QAction *action : app.window.findChildren<QAction *>()) {
+                if (action->text().startsWith(QStringLiteral("Delete")))
+                    return action;
+            }
+            return nullptr;
+        };
+        QVERIFY(!remove()->isEnabled());
+        QCOMPARE(remove()->text(), QStringLiteral("Delete (apply another profile first)"));
+
+        app.list()->setCurrentRow(app.list()->count() - 1);
+        QVERIFY(remove()->isEnabled());
+        QCOMPARE(remove()->text(), QStringLiteral("Delete…"));
+
+        // It becomes active while the question is open
+        QTimer::singleShot(0, &app.window, [&app] {
+            app.daemon.active = "mode=3 profile=" + app.day.toLatin1();
+            QVERIFY(app.poll());
+            app.answer("Delete");
+        });
+        remove()->trigger();
+        QVERIFY(app.store.profile(app.day));
+        QVERIFY(app.shows("“Day” is active now, so it was not deleted"));
+        QVERIFY(!remove()->isEnabled());
+    }
+
+    void quittingWithoutDraftsAsksNothing()
+    {
+        NightApp app(m_dir, "db.ini");
+        QVERIFY(app.start());
+        QSignalSpy confirmed(&app.quit, &QuitController::confirmed);
+        trayAction(app.tray, QStringLiteral("Quit"))->trigger();
+        QCOMPARE(confirmed.size(), 1);
+        app.window.close(); // There is no tray here, so this quits
+        QCOMPARE(confirmed.size(), 2);
+        QVERIFY(!app.question());
+    }
+
+    void quittingWithDraftsAsksOnce()
+    {
+        NightApp app(m_dir, "dc.ini");
+        QVERIFY(app.start());
+        app.drafts.edit(app.night, louderCurves());
+        QSignalSpy confirmed(&app.quit, &QuitController::confirmed);
+
+        app.window.close();
+        QVERIFY(app.window.isVisible());
+        QMessageBox *question = app.question();
+        QVERIFY(question);
+        QVERIFY(question->text().contains(QStringLiteral("“Night”")));
+        grab(*question, "quit");
+        app.window.close();
+        trayAction(app.tray, QStringLiteral("Quit"))->trigger();
+        QCOMPARE(app.question(), question);
+        app.answer("Cancel");
+        QVERIFY(!app.question());
+        QCOMPARE(confirmed.size(), 0);
+        QVERIFY(app.drafts.has(app.night));
+
+        app.window.hide();
+        trayAction(app.tray, QStringLiteral("Quit"))->trigger();
+        QVERIFY(app.question() && app.question()->isVisible());
+        QTest::keyClick(app.question(), Qt::Key_Escape);
+        QCOMPARE(confirmed.size(), 0);
+
+        trayAction(app.tray, QStringLiteral("Quit"))->trigger();
+        app.answer("Discard");
+        QCOMPARE(confirmed.size(), 1);
+        QCOMPARE(app.store.profile(app.night)->curves, defaultFanCurves());
+        QCOMPARE(app.daemon.changes, QByteArrayList());
+    }
+
+    void quittingWithSaveWaitsForTheDriver()
+    {
+        NightApp app(m_dir, "dd.ini");
+        QVERIFY(app.start());
+        app.drafts.edit(app.night, louderCurves());
+        app.drafts.edit(app.day, louderCurves());
+        QSignalSpy confirmed(&app.quit, &QuitController::confirmed);
+        app.quit.request();
+        app.answer("Save");
+        QCOMPARE(app.store.profile(app.night)->curves, louderCurves());
+        QCOMPARE(app.store.profile(app.day)->curves, louderCurves());
+        QCOMPARE(confirmed.size(), 0);
+        app.quit.request(); // Impatient
+        QTRY_COMPARE(confirmed.size(), 1);
+        QCOMPARE(app.daemon.changes,
+            QByteArrayList { profileCommand(app.night, louderCurves()).toLatin1() });
+        QVERIFY(!app.question());
+    }
+
+    void quittingSaysWhatIsSavedButNotRunning()
+    {
+        NightApp app(m_dir, "de.ini");
+        QVERIFY(app.start());
+        app.daemon.change = "ERR cooler not connected";
+        app.drafts.edit(app.night, louderCurves());
+        QSignalSpy confirmed(&app.quit, &QuitController::confirmed);
+        app.quit.request();
+        app.answer("Save");
+        QTRY_VERIFY(app.question());
+        QVERIFY(app.question()->text().contains(QStringLiteral("saved but not running yet")));
+        grab(*app.question(), "quit-not-running");
+        app.answer("Cancel");
+        QCOMPARE(confirmed.size(), 0);
+        // By now everything is saved
+        app.quit.request();
+        QCOMPARE(confirmed.size(), 1);
+    }
+
+    void loggingOutNeitherAsksNorSaves()
+    {
+        NightApp app(m_dir, "df.ini");
+        QVERIFY(app.start());
+        app.drafts.edit(app.night, louderCurves());
+        QSignalSpy confirmed(&app.quit, &QuitController::confirmed);
+
+        // The desktop closes the windows
+        app.sessionEnds = true;
+        app.window.close();
+        QCOMPARE(confirmed.size(), 1);
+        QVERIFY(!app.question());
+
+        // Or it ends the app as a whole, whatever is open
+        app.sessionEnds = false;
+        app.quit.request();
+        QVERIFY(app.question());
+        QEvent quit(QEvent::Quit);
+        QCoreApplication::sendEvent(qApp, &quit);
+        QCOMPARE(confirmed.size(), 2);
+        QVERIFY(quit.isAccepted());
+        QVERIFY(!app.question());
+        QCOMPARE(app.store.profile(app.night)->curves, defaultFanCurves());
+        QCOMPARE(app.daemon.changes, QByteArrayList());
     }
 };
 
