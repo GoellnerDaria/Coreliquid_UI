@@ -18,6 +18,7 @@ class ElidedLabel;
 class ProfileController;
 class ProfileDrafts;
 class ProfileStore;
+struct Profile;
 
 class ProfilePage : public QFrame {
     Q_OBJECT
@@ -42,6 +43,7 @@ private:
     void refreshTemperature();
     void refreshActions();
     QString readOnlyReason() const;
+    QString curveNote(const Profile &builtin) const;
 
     DriverState *m_driver;
     ProfileStore *m_store;
@@ -54,7 +56,7 @@ private:
     QAction *m_delete;
     QLabel *m_detail;
     CurveEditor *m_editor;
-    QLabel *m_curveNote; ///< On built-in profiles, why there are no others
+    QLabel *m_curveNote; ///< On built-in profiles, why there are no others or no copy
     QPushButton *m_discard;
     QPushButton *m_save;
     QPushButton *m_apply;

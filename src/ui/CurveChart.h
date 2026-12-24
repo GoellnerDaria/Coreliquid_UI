@@ -32,6 +32,9 @@ public:
     void setGroup(FanGroup group);
     void setReadOnly(bool readOnly);
 
+    /// Says so in the chart, instead of showing where a point isn't allowed.
+    void setApproximate(bool approximate);
+
     void selectPoint(int index);
     /// Moves the selected point as far as its limits allow, and reports it as an edit.
     void moveSelectedPoint(CurvePoint to);
@@ -87,6 +90,7 @@ private:
     FanGroup m_group = FanGroup::Radiator;
     int m_selected = 0;
     bool m_readOnly = false;
+    bool m_approximate = false;
     std::optional<int> m_temperature;
     std::optional<Drag> m_drag;
 };

@@ -1,5 +1,7 @@
 #include "core/ProfileDrafts.h"
 
+#include "core/BuiltinCurves.h"
+
 namespace coreliquid {
 
 ProfileDrafts::ProfileDrafts(ProfileStore *store, QObject *parent)
@@ -63,8 +65,12 @@ bool ProfileDrafts::save(const QString &id)
 
 QString ProfileDrafts::duplicate(const QString &id, const QString &name)
 {
-    const std::optional<FanCurves> shown = curves(id);
-    return shown ? m_store->create(name, *shown) : QString();
+    const std::optional<Profile> original = m_store->profile(id);
+    if (!original)
+        return { };
+    const std::optional<FanCurves> copied
+        = original->isCustom() ? curves(id) : customCurvesLike(original->mode);
+    return copied ? m_store->create(name, *copied) : QString();
 }
 
 void ProfileDrafts::dropOutdated()

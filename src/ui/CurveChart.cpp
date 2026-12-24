@@ -88,6 +88,15 @@ void CurveChart::setReadOnly(bool readOnly)
     notify();
 }
 
+void CurveChart::setApproximate(bool approximate)
+{
+    if (m_approximate == approximate)
+        return;
+    m_approximate = approximate;
+    describe();
+    update();
+}
+
 void CurveChart::selectPoint(int index)
 {
     if (m_drag || index == m_selected)
@@ -148,7 +157,9 @@ void CurveChart::describe()
     const QString all = tr("The points are %1.").arg(points.join(QStringLiteral(", ")));
 
     if (m_readOnly) {
-        setAccessibleName(tr("%1 curve, read-only").arg(groupName(m_group)));
+        setAccessibleName(
+            (m_approximate ? tr("%1 curve, approximate, read-only") : tr("%1 curve, read-only"))
+                .arg(groupName(m_group)));
         setAccessibleDescription(all);
         return;
     }
@@ -307,7 +318,8 @@ void CurveChart::paintEvent(QPaintEvent *)
     painter.setRenderHint(QPainter::Antialiasing);
 
     const QRectF area = plotArea();
-    paintForbidden(painter, area);
+    if (!m_approximate)
+        paintForbidden(painter, area);
     paintGrid(painter, area);
     for (FanGroup group : kGroups) {
         if (group == m_group)
@@ -354,9 +366,9 @@ void CurveChart::paintGrid(QPainter &painter, const QRectF &area) const
 void CurveChart::paintTemperature(QPainter &painter, const QRectF &area) const
 {
     const QFontMetrics metrics = fontMetrics();
-    const QString notAllowed = tr("not allowed");
+    const QString text = m_approximate ? tr("approximate") : tr("not allowed");
     // In the corner that curves leave free, as each reaches full speed before it
-    QRectF note(0, 0, metrics.horizontalAdvance(notAllowed) + 1, metrics.height());
+    QRectF note(0, 0, metrics.horizontalAdvance(text) + 1, metrics.height());
     note.moveBottomRight(area.bottomRight() - QPointF(8, 4));
 
     if (m_temperature) {
@@ -372,7 +384,7 @@ void CurveChart::paintTemperature(QPainter &painter, const QRectF &area) const
             note.moveRight(x - 6);
     }
     painter.setPen(colors().mutedText);
-    painter.drawText(note, Qt::AlignCenter, notAllowed);
+    painter.drawText(note, Qt::AlignCenter, text);
 }
 
 void CurveChart::paintCurve(QPainter &painter, const QRectF &area, const Curve &curve) const

@@ -7,6 +7,7 @@ endfunction()
 
 coreliquid_add_test(protocol coreliquid_core)
 coreliquid_add_test(curve coreliquid_core)
+coreliquid_add_test(builtincurves coreliquid_core)
 coreliquid_add_test(diagnostics coreliquid_core)
 coreliquid_add_test(profilestore coreliquid_core)
 coreliquid_add_test(drafts coreliquid_core)

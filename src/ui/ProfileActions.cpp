@@ -32,7 +32,11 @@ void ProfileActions::duplicate(const QString &id)
     const std::optional<Profile> profile = m_store->profile(id);
     if (!profile)
         return;
-    const QString name = QInputDialog::getText(m_window, tr("Duplicate profile"), tr("Name:"),
+    const QString label = profile->isCustom()
+        ? tr("Name:")
+        : tr("The curves of the copy are approximate, and raised where custom\n"
+             "profiles need more speed. Nothing is applied yet.\n\nName:");
+    const QString name = QInputDialog::getText(m_window, tr("Duplicate profile"), label,
         QLineEdit::Normal, tr("%1 copy").arg(profile->name));
     if (!name.trimmed().isEmpty())
         emit created(m_drafts->duplicate(id, name));

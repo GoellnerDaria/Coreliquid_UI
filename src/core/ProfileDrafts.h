@@ -38,7 +38,8 @@ public:
     bool save(const QString &id);
 
     /// Copies what curves() returns, so a draft ends up in the copy and also stays where
-    /// it is. Returns the ID of the copy, empty if there is none.
+    /// it is. A built-in mode with known curves gives customCurvesLike(). Returns the ID of
+    /// the copy, empty if there is none.
     QString duplicate(const QString &id, const QString &name);
 
 signals:

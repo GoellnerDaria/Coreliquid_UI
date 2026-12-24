@@ -250,6 +250,11 @@ void CurveEditor::setReadOnly(bool readOnly)
     m_values->setHidden(readOnly);
 }
 
+void CurveEditor::setApproximate(bool approximate)
+{
+    m_chart->setApproximate(approximate);
+}
+
 void CurveEditor::setTemperature(std::optional<int> temperature)
 {
     m_chart->setTemperature(temperature);

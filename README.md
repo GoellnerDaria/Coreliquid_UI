@@ -35,6 +35,13 @@ profile or close the window to the tray.
   and leaves the changes unsaved. **Apply saved version** in the window does that too.
 - **Duplicate** copies the curves as shown, including unsaved changes.
 
+Silent, Balance and Game show their curves too, only to look at. They are approximate:
+the cooler doesn't report them, so they are traced from pictures of MSI's own software.
+**Duplicate** makes a custom profile out of them, which is selected but not applied. The
+copy is raised where custom profiles need more speed: a fan never stops, the pump runs at
+60 % or more, and everything is at full speed by 85 °C. Default and Smart have no known
+curves, so they show only a description and can't be copied.
+
 If a profile was saved but couldn't be applied, the window says that it isn't running
 yet. The active profile can't be deleted until another one is applied.
 
@@ -90,6 +97,7 @@ src/
   core/               no widgets, unit-testable
     Protocol          modes, socket path, timeouts, answer parsers
     Curve             fan curves, their limits, and what moving a point does
+    BuiltinCurves     the traced curves of Silent, Balance and Game, and their copies
     DriverClient      one QLocalSocket request per connection, through a single queue
     DriverState       polls STATUS, learns CAPS, works out health
     Diagnostics       socket failure -> what is wrong and how to fix it
@@ -170,7 +178,9 @@ design rather than just the code:
 
 ## Profiles
 
-The five built-in profiles are the firmware modes and can't be changed. A custom
+The five built-in profiles are the firmware modes and can't be changed. The curves shown
+for three of them are in `BuiltinCurves`, with how they were measured. The shaded area in
+the chart is a rule for custom profiles, so it is left out there. A custom
 profile holds three curves of seven points: radiator fans, waterblock fan, pump.
 Edits are drafts in memory (`ProfileDrafts`) until they are saved. A draft equal to the
 saved curves is none, and a write that fails changes nothing and keeps the draft. While

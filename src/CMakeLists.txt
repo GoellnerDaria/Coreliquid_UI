@@ -5,6 +5,8 @@
 add_library(coreliquid_core STATIC
         core/Autostart.cpp
         core/Autostart.h
+        core/BuiltinCurves.cpp
+        core/BuiltinCurves.h
         core/Curve.cpp
         core/Curve.h
         core/Diagnostics.cpp

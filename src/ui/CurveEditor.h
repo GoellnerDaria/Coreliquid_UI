@@ -45,6 +45,10 @@ public:
     /// The curves can only be looked at.
     void setReadOnly(bool readOnly);
 
+    /// The curves are only roughly known and not made here: they are labelled so, and the
+    /// chart leaves out the limits, which don't apply to them.
+    void setApproximate(bool approximate);
+
     /// Marked in the chart. Empty while there is no reading.
     void setTemperature(std::optional<int> temperature);
 

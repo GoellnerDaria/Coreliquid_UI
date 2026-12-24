@@ -22,7 +22,8 @@ public:
         ProfileStore *store, ProfileDrafts *drafts, ProfileController *controller, QWidget *window);
 
     void create();
-    /// The copy gets the curves as they are shown, with unsaved changes.
+    /// The copy gets the curves as they are shown, with unsaved changes. Those of a built-in
+    /// mode are raised to the limits.
     void duplicate(const QString &id);
     void rename(const QString &id);
     void remove(const QString &id);

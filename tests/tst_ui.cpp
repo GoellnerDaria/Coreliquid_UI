@@ -1,6 +1,7 @@
 // Widget behaviour, run on Qt's offscreen platform. Set CORELIQUID_GRAB_DIR to
 // also save screenshots of the window.
 
+#include "core/BuiltinCurves.h"
 #include "core/DriverClient.h"
 #include "core/DriverState.h"
 #include "core/Problems.h"
@@ -414,6 +415,98 @@ private slots:
         QVERIFY(labelWith<QLabel>(window, QStringLiteral("48 °C")));
         QVERIFY(labelWith<QPushButton>(window, QStringLiteral("Apply"))->isEnabled());
         grab(window, "plain");
+    }
+
+    void builtinModesShowTheirCurvesWhereTheyAreKnown()
+    {
+        NightApp app(m_dir, "s1.ini");
+        QVERIFY(app.start());
+        const auto select = [&app](const char *name) {
+            QTest::mouseClick(app.list()->viewport(), Qt::LeftButton, { }, app.rowOf(name));
+        };
+        for (const auto &[name, mode] : { std::pair { "Silent", Mode::Silent },
+                 { "Balance", Mode::Balance }, { "Game", Mode::Game } }) {
+            select(name);
+            QVERIFY(app.chart()->isVisible());
+            QCOMPARE(app.chart()->curves(), *builtinCurves(mode));
+            QVERIFY(app.chart()->accessibleName().contains(QStringLiteral("approximate")));
+            QVERIFY(app.shows("approximate"));
+            QCOMPARE(app.chart()->focusPolicy(), Qt::NoFocus);
+            QVERIFY(!app.temperature()->isVisible());
+            QVERIFY(!app.button("Save")->isVisible());
+            QVERIFY(app.button("Duplicate")->isVisible());
+            QVERIFY(app.button("Duplicate")->isEnabled());
+        }
+        for (const char *name : { "Default", "Smart" }) {
+            select(name);
+            QVERIFY(!app.chart()->isVisible());
+            QVERIFY(!app.shows("approximate"));
+            QVERIFY(!app.button("Duplicate")->isVisible());
+        }
+
+        select("Night");
+        QCOMPARE(app.chart()->curves(), defaultFanCurves());
+        QVERIFY(app.temperature()->isVisible());
+        QVERIFY(!app.shows("approximate"));
+        QVERIFY(!app.chart()->accessibleName().contains(QStringLiteral("approximate")));
+        QCOMPARE(app.drafts.ids(), QStringList());
+    }
+
+    void copyOfABuiltinModeIsAnEditableProfile()
+    {
+        NightApp app(m_dir, "s2.ini");
+        QVERIFY(app.start());
+        QTest::mouseClick(app.list()->viewport(), Qt::LeftButton, { }, app.rowOf("Silent"));
+        QString told;
+        QTimer::singleShot(0, &app.window, [&] {
+            auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            QVERIFY(dialog);
+            told = dialog->findChild<QLabel *>()->text();
+            grab(*dialog, "duplicate-builtin");
+            QTest::keyClick(dialog->findChild<QLineEdit *>(), Qt::Key_Return);
+        });
+        app.click(app.button("Duplicate"));
+        QVERIFY(told.contains(QStringLiteral("approximate")));
+        QVERIFY(told.contains(QStringLiteral("raised")));
+
+        QCOMPARE(app.list()->currentItem()->text(), QStringLiteral("Silent copy"));
+        QCOMPARE(app.chart()->curves(), *customCurvesLike(Mode::Silent));
+        QVERIFY(app.temperature()->isVisible());
+        QVERIFY(!app.shows("approximate"));
+        app.chart()->setFocus();
+        QTest::keyClick(app.chart(), Qt::Key_Up);
+        QVERIFY(app.button("Save")->isEnabled());
+        QCOMPARE(app.daemon.changes, QByteArrayList());
+    }
+
+    void builtinModeSaysWhyItCannotBeCopied()
+    {
+        App app(m_dir, "s3.ini", kCapsPlain);
+        app.daemon.active = "mode=0";
+        const auto *duplicate = labelWith<QPushButton>(app.window, QStringLiteral("Duplicate"));
+        const auto shows = [&app](const char *text) {
+            const auto *label = labelWith<QLabel>(app.window, QString::fromLatin1(text));
+            return label && label->isVisible();
+        };
+        app.window.show();
+        QVERIFY(duplicate->isVisible() && !duplicate->isEnabled());
+        QVERIFY(shows("until the driver is connected"));
+
+        QVERIFY(app.start());
+        QVERIFY(app.window.findChild<CurveChart *>()->isVisible());
+        QVERIFY(duplicate->isVisible() && !duplicate->isEnabled());
+        QVERIFY(shows("does not support"));
+
+        app.daemon.caps = QStringLiteral("OK version=3 curves=0");
+        QVERIFY(app.poll());
+        QTRY_VERIFY(app.state.isOutdated());
+        QVERIFY(!duplicate->isEnabled());
+        QVERIFY(shows("update the driver to use custom"));
+
+        app.daemon.caps = kCapsCurves;
+        QVERIFY(app.poll());
+        QTRY_VERIFY(duplicate->isEnabled());
+        QVERIFY(!shows("does not support"));
     }
 
     void withoutCurveSupportCustomProfilesCanBeLookedAt()

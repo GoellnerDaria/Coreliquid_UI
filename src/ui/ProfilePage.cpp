@@ -1,5 +1,6 @@
 #include "ui/ProfilePage.h"
 
+#include "core/BuiltinCurves.h"
 #include "core/DriverState.h"
 #include "core/ProfileController.h"
 #include "core/ProfileDrafts.h"
@@ -85,8 +86,6 @@ ProfilePage::ProfilePage(DriverState *driver, ProfileStore *store, ProfileDrafts
     m_detail->setWordWrap(true);
     m_curveNote->setProperty("caption", true);
     m_curveNote->setWordWrap(true);
-    m_curveNote->setText(tr("Custom fan curves are not available yet: the installed driver "
-                            "does not support them. The built-in modes still work."));
 
     connect(m_editor, &CurveEditor::edited, this,
         [this](const FanCurves &curves) { m_drafts->edit(m_id, curves); });
@@ -153,20 +152,25 @@ void ProfilePage::refresh()
     const std::optional<Profile> profile = m_store->profile(m_id);
     const bool curvesSupported = m_driver->caps().curves;
     const bool custom = profile && profile->isCustom();
+    const std::optional<FanCurves> curves = !profile ? std::nullopt
+        : custom                                     ? m_drafts->curves(m_id)
+                                                     : builtinCurves(profile->mode);
 
-    m_editor->setVisible(custom);
-    m_editor->setReadOnly(!curvesSupported);
-    // Until connected, what the driver supports isn't known. The banner covers an old one.
-    m_curveNote->setVisible(
-        !custom && m_driver->isConnected() && !m_driver->isOutdated() && !curvesSupported);
+    m_editor->setVisible(curves.has_value());
+    m_editor->setReadOnly(!custom || !curvesSupported);
+    m_editor->setApproximate(!custom);
+    if (curves)
+        m_editor->setCurves(*curves);
+    const QString note = profile && !custom ? curveNote(*profile) : QString();
+    m_curveNote->setText(note);
+    m_curveNote->setVisible(!note.isEmpty());
 
     m_title->setText(profile ? profile->name : QString());
-    m_duplicate->setVisible(custom);
+    m_duplicate->setVisible(curves.has_value());
     m_duplicate->setEnabled(curvesSupported);
     m_more->setVisible(custom);
 
     if (custom) {
-        m_editor->setCurves(*m_drafts->curves(m_id));
         m_detail->setText(curvesSupported
                 ? tr("Drag a point, or move it with the arrow keys and choose another with Page "
                      "Up and Page Down. Changes count only once you save or apply them. Saving "
@@ -174,7 +178,10 @@ void ProfilePage::refresh()
                 : readOnlyReason());
     }
     else if (profile) {
-        m_detail->setText(modeDescription(profile->mode));
+        m_detail->setText(curves ? tr("%1 The chart is approximate: it is traced from pictures of "
+                                      "MSI's own software.")
+                                       .arg(modeDescription(profile->mode))
+                                 : modeDescription(profile->mode));
     }
     refreshTemperature();
     refreshActions();
@@ -188,6 +195,21 @@ QString ProfilePage::readOnlyReason() const
         ? tr("Read-only: please update the driver to use custom fan curves.")
         : tr("Read-only: the installed driver does not support custom fan curves. The built-in "
              "modes still work.");
+}
+
+QString ProfilePage::curveNote(const Profile &builtin) const
+{
+    if (m_driver->caps().curves)
+        return { };
+    if (m_driver->isConnected() && !m_driver->isOutdated())
+        return tr("Custom fan curves are not available yet: the installed driver does not support "
+                  "them. The built-in modes still work.");
+    // Without a copy to make there is nothing to explain, the banner says the rest
+    if (!builtinCurves(builtin.mode))
+        return { };
+    return m_driver->isOutdated()
+        ? tr("To duplicate this mode, please update the driver to use custom fan curves.")
+        : tr("This mode can't be duplicated until the driver is connected.");
 }
 
 void ProfilePage::refreshTemperature()

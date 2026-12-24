@@ -377,6 +377,26 @@ private slots:
         QCOMPARE(f.chart->group(), FanGroup::Pump);
     }
 
+    void approximateCurvesAreLabelledAndHaveNoForbiddenArea()
+    {
+        Fixture f;
+        f.editor.setReadOnly(true);
+        // Clear of the curves, the grid and the note
+        const QPointF origin = f.chart->pointPosition(0);
+        const QPoint below(int(origin.x()) - 20, int(origin.y()) + 15);
+        const auto background = [&] { return f.chart->grab().toImage().pixelColor(below); };
+        QCOMPARE(background(), colors().forbidden);
+
+        f.editor.setApproximate(true);
+        QVERIFY(background() != colors().forbidden);
+        QCOMPARE(f.chart->accessibleName(),
+            QStringLiteral("Radiator fans curve, approximate, read-only"));
+
+        f.editor.setApproximate(false);
+        QCOMPARE(background(), colors().forbidden);
+        QCOMPARE(f.chart->accessibleName(), QStringLiteral("Radiator fans curve, read-only"));
+    }
+
     void becomingReadOnlyDropsATypedValue()
     {
         Fixture f;
