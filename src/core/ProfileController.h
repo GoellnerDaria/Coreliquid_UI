@@ -91,12 +91,23 @@ private:
         bool operator==(const State &) const = default;
     };
 
+    /// Whose curves are running, as far as polls can tell. While this stays the same, they
+    /// aren't read again.
+    struct Running {
+        pid_t daemon = 0;
+        QString id;
+
+        bool operator==(const Running &) const = default;
+    };
+
     void startApplying(const Profile &profile, bool justSaved);
     void finishApplying(const Profile &profile, bool justSaved, const DriverState::ChangeResult &);
     /// Also while the driver can't be reached.
     QString lastActiveId() const;
     void onHealthChanged();
     void onStatus();
+    void compareCurves();
+    Running running() const { return { m_driver->daemonPid(), lastActiveId() }; }
     void publish();
     QString unusedName() const;
     /// Returns why that failed, or nothing.
@@ -108,6 +119,7 @@ private:
     QString m_applyingId;
     QStringList m_savedMeanwhile; ///< Saved while something was being applied
     std::optional<StoredProfile> m_running; ///< As last read. Empty if that isn't known.
+    std::optional<Running> m_known; ///< What m_running was last brought up to date for
     State m_published;
     bool m_reading = false;
     bool m_adding = false;

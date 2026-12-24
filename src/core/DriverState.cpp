@@ -67,18 +67,27 @@ void DriverState::finishPoll()
 
 void DriverState::handleStatus(const DriverReply &reply)
 {
+    noteDaemon(reply);
     m_status = parseStatus(reply.answer);
 
-    // Capabilities can differ after any reconnect: the daemon may be a new build. An
-    // update can also restart it between two polls, so keep asking one that lacks
-    // something.
-    if (!isConnected() || m_caps.isOutdated() || !m_caps.curves) {
+    if (!m_capsCurrent) {
         m_client->request(QStringLiteral("CAPS"),
             [this](const DriverReply &capsReply) { handleCaps(capsReply); });
         return;
     }
     finishPoll();
     emit statusChanged();
+}
+
+/// The daemon may be another build after any restart, an older one too. An update can restart
+/// it between two polls, so that none of them fails.
+void DriverState::noteDaemon(const DriverReply &reply)
+{
+    if (reply.error != TransportError::None)
+        return;
+    if (reply.daemon != m_daemon || isCurvesUnsupported(reply.answer))
+        m_capsCurrent = false;
+    m_daemon = reply.daemon;
 }
 
 void DriverState::handleCaps(const DriverReply &reply)
@@ -88,6 +97,8 @@ void DriverState::handleCaps(const DriverReply &reply)
         handleFailure(reply);
         return;
     }
+    noteDaemon(reply);
+    m_capsCurrent = true;
     const DriverCaps caps = parseCaps(reply.answer);
     const bool changed = caps != m_caps;
     m_caps = caps;
@@ -111,6 +122,7 @@ void DriverState::handleFailure(const DriverReply &reply)
 {
     m_lastError = reply.error;
     m_failing = true;
+    m_capsCurrent = false;
     setHealth(classify(reply.error));
     finishPoll();
     emit pollFailed();
@@ -156,6 +168,7 @@ void DriverState::setProfile(const QString &id, const FanCurves &curves, Done do
 void DriverState::sendChange(const QString &command, const DriverStatus &outcome, Done done)
 {
     m_client->request(command, [this, outcome, done = std::move(done)](const DriverReply &reply) {
+        noteDaemon(reply);
         ChangeResult result;
         if (reply.isOk()) {
             result.saved = !isUnsaved(reply.answer);
@@ -181,6 +194,7 @@ void DriverState::readProfile(ProfileRead done)
 {
     m_client->request(
         QStringLiteral("GETPROFILE"), [this, done = std::move(done)](const DriverReply &reply) {
+            noteDaemon(reply);
             if (!reply.isOk()) {
                 done(std::nullopt, describeError(reply));
                 return;

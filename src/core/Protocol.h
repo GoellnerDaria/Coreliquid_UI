@@ -123,8 +123,12 @@ QString profileCommand(const QString &id, const FanCurves &curves);
 /// that it will be lost when the daemon restarts.
 bool isUnsaved(const QString &answer);
 
-/// True for the refusal of a change because the cooler is gone.
+/// True for the refusal of a change because the cooler is gone. Like the next one, it compares
+/// one of the few reasons whose wording interface.md (section 4) guarantees.
 bool isCoolerGone(const QString &answer);
+
+/// True for the refusal of a daemon that was built without custom curves.
+bool isCurvesUnsupported(const QString &answer);
 
 /// Socket path in effect: $CORELIQUID_SOCKET, else kDefaultSocketPath.
 QString socketPath();

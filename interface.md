@@ -288,8 +288,13 @@ predates this command.
 
 The UI needs version 4. For anything older, or an `OK` without a readable `version`,
 it asks for an update and doesn't offer to switch profiles. No answer at all, such as
-a timeout, says nothing about the version. Ask again on every reconnect, and keep
-asking a daemon that is too old: an update can restart it between two polls.
+a timeout, says nothing about the version. Ask again on every reconnect, and after every
+restart: the daemon may be another build then, an older one too.
+
+A restart can fall between two polls, so that none of them fails. To notice it without a
+request of its own, look at who answers: `getsockopt(SO_PEERCRED)` on the connected socket
+gives the daemon's PID, which is another one after a restart. `ERR curves unsupported` from
+a daemon that said `curves=1` also means that its `CAPS` are out of date.
 
 ### `PROFILE <id> <radiator> <waterblock> <pump>`
 
@@ -331,9 +336,10 @@ active and saved. The reasons are `ERR bad id`, `ERR bad <group> curve <reason>`
 The last custom profile that was applied, in the form `PROFILE` takes. It is kept
 while a built-in mode is active, so check `mode` in `STATUS` to know whether it is
 running. `STATUS` looks the same when an ID is applied again with other curves, so
-this is the only way to notice that. The profile can also change between a `STATUS` and
-this request, so check `id`. `ERR no profile configured` until there is one, and
-`ERR curves unsupported` from a daemon built without curves.
+this is the only way to notice that. The UI doesn't ask along with every poll: it compares
+on connecting, after a restart and when another profile becomes active. The profile can
+also change between a `STATUS` and this request, so check `id`. `ERR no profile configured`
+until there is one, and `ERR curves unsupported` from a daemon built without curves.
 
 ### Anything else
 
@@ -361,8 +367,15 @@ reason   = "unsupported mode " 1*3DIGIT
          | "request too long"
 ```
 
-Treat any line starting with `OK` as success and anything else as failure. Do
-not hard-code the reason strings beyond showing them to the user.
+Treat any line starting with `OK` as success and anything else as failure. Two reasons are
+part of the protocol, and keep their exact wording, so a client can compare with them:
+
+| Answer | What the UI does with it |
+| --- | --- |
+| `ERR cooler not connected` | tells about the missing cooler only once |
+| `ERR curves unsupported` | reads `CAPS` again |
+
+The driver's tests pin both. Do not hard-code any other reason beyond showing it to the user.
 
 ---
 
@@ -724,6 +737,10 @@ saved. It all lives in one file, `/var/lib/coreliquid/state`: the mode, the last
 built-in mode selected, and the last custom profile. That file belongs to the
 daemon, don't read or write it. Daemons before version 4 used the files `mode` and
 `curves` next to it, which are ignored now.
+
+One saved choice isn't restored: a daemon built without curves can't run a custom profile. It
+starts in the last built-in mode instead, or that of `-M` if there was none, and says so in
+its log. The profile stays saved until a mode is chosen, for a daemon with curves.
 
 So a UI never sends its last choice again when the daemon reappears. It shows what
 `STATUS` reports and changes the cooling only when the user asks.

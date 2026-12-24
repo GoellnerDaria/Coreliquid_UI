@@ -13,6 +13,8 @@
 
 #include <functional>
 
+#include <sys/types.h>
+
 class QLocalSocket;
 
 namespace coreliquid {
@@ -32,6 +34,7 @@ struct DriverReply {
     TransportError error = TransportError::None;
     QString answer; ///< The answer line, without its newline
     QString detail; ///< Socket error text, for anything unexpected
+    pid_t daemon = 0; ///< The process that answered. Another one means a restart.
 
     bool isOk() const
     {
@@ -66,6 +69,7 @@ private:
     Request m_current;
     QLocalSocket *m_socket = nullptr;
     QByteArray m_buffer;
+    pid_t m_peer = 0;
     QTimer m_timer;
     bool m_scheduled = false;
 };

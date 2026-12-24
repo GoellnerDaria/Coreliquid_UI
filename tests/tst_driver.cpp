@@ -1,6 +1,7 @@
 // DriverClient, DriverState and ProfileController against an in-process fake of
 // the daemon's one-command-per-connection behaviour.
 
+#include "OtherProcess.h"
 #include "core/DriverClient.h"
 #include "core/DriverState.h"
 #include "core/ProfileController.h"
@@ -88,6 +89,9 @@ public:
         curves = profileCurves;
     }
 
+    /// Too quick for a poll to fail
+    void restart() { listenFromAnotherProcess(m_server); }
+
     /// The requests that change something
     QStringList writes() const
     {
@@ -152,6 +156,13 @@ class TestDriver : public QObject {
         });
         [&] { QTRY_VERIFY_WITH_TIMEOUT(done, 5000); }();
         return result;
+    }
+
+    static bool poll(App &app)
+    {
+        QSignalSpy polled(&app.state, &DriverState::statusChanged);
+        app.state.pollNow();
+        return polled.wait(3000);
     }
 
 private slots:
@@ -428,11 +439,85 @@ private slots:
         app.state.start();
         QTRY_COMPARE_WITH_TIMEOUT(app.state.health().health, Health::DriverOutdated, 3000);
 
-        daemon.caps = kCapsCurves; // restarted between two polls
+        daemon.caps = kCapsCurves;
+        daemon.restart();
         app.state.pollNow();
         QTRY_COMPARE_WITH_TIMEOUT(app.state.health().health, Health::Healthy, 3000);
         QVERIFY(app.controller.cannotApplyReason(*app.store.profile(builtinProfileId(Mode::Silent)))
                 .isEmpty());
+    }
+
+    void otherBuildIsRecognisedEvenIfTheRestartWasMissed_data()
+    {
+        QTest::addColumn<QString>("caps");
+        QTest::addColumn<Health>("health");
+        QTest::newRow("without curves")
+            << QStringLiteral("OK version=4 modes=0,1,2,4,5 persist=1 curves=0 rpm=0")
+            << Health::Healthy;
+        QTest::newRow("version 3")
+            << QStringLiteral("OK version=3 curves=1") << Health::DriverOutdated;
+        QTest::newRow("no CAPS") << QStringLiteral("ERR unknown command") << Health::DriverOutdated;
+    }
+
+    void otherBuildIsRecognisedEvenIfTheRestartWasMissed()
+    {
+        QFETCH(QString, caps);
+        QFETCH(Health, health);
+        FakeDaemon daemon(sock());
+        daemon.caps = kCapsCurves;
+        App app(sock(), ini());
+        app.state.start();
+        QTRY_VERIFY_WITH_TIMEOUT(app.state.isConnected(), 3000);
+        QSignalSpy failed(&app.state, &DriverState::pollFailed);
+
+        daemon.caps = caps;
+        daemon.restart();
+        app.state.pollNow();
+        QTRY_VERIFY_WITH_TIMEOUT(app.state.caps() == parseCaps(caps), 3000);
+        QCOMPARE(app.state.health().health, health);
+        QCOMPARE(failed.size(), 0);
+    }
+
+    void capsAreReadOncePerDaemon_data()
+    {
+        QTest::addColumn<QString>("caps");
+        QTest::newRow("curves") << kCapsCurves;
+        QTest::newRow("no curves") << QStringLiteral("OK version=4 curves=0");
+        QTest::newRow("no CAPS") << QStringLiteral("ERR unknown command");
+    }
+
+    void capsAreReadOncePerDaemon()
+    {
+        QFETCH(QString, caps);
+        FakeDaemon daemon(sock());
+        daemon.caps = caps;
+        App app(sock(), ini());
+        app.state.start();
+        for (int expected = 1; expected <= 2; ++expected) {
+            for (int i = 0; i < 4; ++i)
+                QVERIFY(poll(app));
+            QCOMPARE(daemon.commands.count(QStringLiteral("CAPS")), expected);
+            daemon.restart();
+        }
+    }
+
+    void refusalForLackOfCurvesReadsTheCapsAgain()
+    {
+        FakeDaemon daemon(sock());
+        daemon.caps = kCapsCurves;
+        App app(sock(), ini());
+        const QString id = app.store.create(QStringLiteral("Night"), defaultFanCurves());
+        app.state.start();
+        QTRY_VERIFY_WITH_TIMEOUT(app.state.caps().curves, 3000);
+
+        daemon.caps = QStringLiteral("OK version=4 curves=0");
+        daemon.handler = [](const QString &command) {
+            return command.startsWith(QLatin1String("PROFILE "))
+                ? QStringLiteral("ERR curves unsupported")
+                : QString();
+        };
+        app.controller.apply(id);
+        QTRY_VERIFY_WITH_TIMEOUT(!app.state.caps().curves, 3000);
     }
 
     void failingToAskForCapsIsNotAnOldDriver()
@@ -573,6 +658,7 @@ private slots:
 
         // The same ID with other curves: STATUS looks the same as before
         daemon.runProfile(night, louderCurves());
+        daemon.restart();
         app.state.pollNow();
         QTRY_VERIFY_WITH_TIMEOUT(app.controller.curvesDiffer(), 3000);
 
@@ -587,6 +673,73 @@ private slots:
         daemon.mode = 5;
         app.state.pollNow();
         QTRY_VERIFY_WITH_TIMEOUT(!app.controller.curvesDiffer(), 3000);
+    }
+
+    void runningCurvesAreReadOnlyWhenTheyCanBeOthers()
+    {
+        FakeDaemon daemon(sock());
+        daemon.caps = kCapsCurves;
+        App app(sock(), ini());
+        const QString night = app.store.create(QStringLiteral("Night"), defaultFanCurves());
+        const QString day = app.store.create(QStringLiteral("Day"), defaultFanCurves());
+        daemon.runProfile(night, defaultFanCurves());
+        const auto readsAfterPolls = [&] {
+            for (int i = 0; i < 4; ++i)
+                [&] { QVERIFY(poll(app)); }();
+            return daemon.commands.count(QStringLiteral("GETPROFILE"));
+        };
+
+        app.state.start();
+        QCOMPARE(readsAfterPolls(), 1); // connected
+
+        daemon.runProfile(day, defaultFanCurves());
+        QCOMPARE(readsAfterPolls(), 2); // another one from outside
+
+        daemon.runProfile(day, louderCurves());
+        daemon.restart();
+        QCOMPARE(readsAfterPolls(), 3);
+        QVERIFY(app.controller.curvesDiffer());
+
+        app.controller.apply(night); // what we sent is what runs
+        QTRY_VERIFY_WITH_TIMEOUT(!app.controller.isApplying(), 3000);
+        QCOMPARE(readsAfterPolls(), 3);
+
+        // Away and back between our own choices
+        daemon.mode = 5;
+        QCOMPARE(readsAfterPolls(), 3);
+        daemon.runProfile(night, louderCurves());
+        QCOMPARE(readsAfterPolls(), 4);
+        QVERIFY(app.controller.curvesDiffer());
+
+        daemon.silent = true;
+        app.state.pollNow();
+        QTRY_VERIFY_WITH_TIMEOUT(!app.state.isConnected(), 6000);
+        daemon.silent = false;
+        QCOMPARE(readsAfterPolls(), 5); // connected again, to the same process
+    }
+
+    void unansweredApplyIsFollowedByAComparison()
+    {
+        // It may have been carried out
+        FakeDaemon daemon(sock());
+        daemon.caps = kCapsCurves;
+        App app(sock(), ini(), 200ms);
+        const QString id = app.store.create(QStringLiteral("Night"), defaultFanCurves());
+        daemon.runProfile(id, defaultFanCurves());
+        app.state.start();
+        QVERIFY(poll(app));
+        app.store.updateCurves(id, louderCurves());
+        QTRY_VERIFY_WITH_TIMEOUT(app.controller.curvesDiffer(), 3000);
+
+        connect(&app.controller, &ProfileController::applyFailed, this, [&] {
+            daemon.runProfile(id, louderCurves());
+            daemon.silent = false;
+        });
+        daemon.silent = true;
+        app.controller.apply(id);
+        QTRY_VERIFY_WITH_TIMEOUT(!app.controller.isApplying(), 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(!app.controller.curvesDiffer(), 3000);
+        QVERIFY(app.state.isConnected());
     }
 
     void unreadableRunningCurvesAreNotCalledDifferent()
@@ -873,13 +1026,11 @@ private slots:
 
         // Whatever was in the way, the difference shows once it is gone
         daemon.handler = nullptr;
+        if (caps != kCapsCurves)
+            daemon.restart();
         polled.clear();
         app.state.pollNow();
         QVERIFY(polled.wait(3000));
-        if (caps != kCapsCurves) {
-            app.state.pollNow();
-            QVERIFY(polled.wait(3000));
-        }
         QTRY_VERIFY_WITH_TIMEOUT(app.controller.curvesDiffer(), 3000);
         app.controller.apply(id);
         QTRY_VERIFY_WITH_TIMEOUT(!app.controller.curvesDiffer(), 3000);

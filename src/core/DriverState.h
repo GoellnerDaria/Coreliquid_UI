@@ -1,8 +1,8 @@
 #pragma once
 
 // The live view of the daemon: polls STATUS, learns its capabilities on every
-// reconnect, checks that it is recent enough, and works out what to tell the user when it can't be
-// reached.
+// reconnect and restart, checks that it is recent enough, and works out what to tell the user when
+// it can't be reached.
 
 #include "core/Curve.h"
 #include "core/Diagnostics.h"
@@ -62,6 +62,10 @@ public:
     }
     bool isOutdated() const { return m_health.health == Health::DriverOutdated; }
 
+    /// The process that has answered last. It changes when the daemon restarts, even if that
+    /// happens between two polls and nothing else shows it.
+    pid_t daemonPid() const { return m_daemon; }
+
     void setMode(Mode mode, Done done);
 
     /// All or nothing: on failure the previous mode or profile stays active.
@@ -85,6 +89,7 @@ private:
     void handleCaps(const DriverReply &reply);
     void handleStatus(const DriverReply &reply);
     void handleFailure(const DriverReply &reply);
+    void noteDaemon(const DriverReply &reply);
     void setHealth(Health health);
     void sendChange(const QString &command, const DriverStatus &outcome, Done done);
     QString describeError(const DriverReply &reply) const;
@@ -94,7 +99,9 @@ private:
     DriverClient *m_client;
     PollIntervals m_intervals;
     QTimer m_timer;
+    pid_t m_daemon = 0;
     DriverCaps m_caps;
+    bool m_capsCurrent = false; ///< Read from this daemon since it was last connected
     std::optional<DriverStatus> m_status;
     HealthReport m_health;
     TransportError m_lastError = TransportError::None;

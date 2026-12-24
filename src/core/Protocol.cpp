@@ -155,6 +155,11 @@ bool isCoolerGone(const QString &answer)
     return answer == QLatin1String("ERR cooler not connected");
 }
 
+bool isCurvesUnsupported(const QString &answer)
+{
+    return answer == QLatin1String("ERR curves unsupported");
+}
+
 QString socketPath()
 {
     const QByteArray fromEnv = qgetenv(kSocketPathEnvVar);

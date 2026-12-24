@@ -2,6 +2,8 @@
 
 #include <QLocalSocket>
 
+#include <sys/socket.h>
+
 namespace coreliquid {
 
 namespace {
@@ -23,6 +25,16 @@ namespace {
         default:
             return TransportError::Other;
         }
+    }
+
+    /// Who listens at the other end of a connected socket, or 0. The kernel remembers it from
+    /// when that process called listen(), so this costs the daemon nothing.
+    pid_t peerOf(const QLocalSocket &socket)
+    {
+        ucred peer { };
+        socklen_t size = sizeof(peer);
+        const int fd = static_cast<int>(socket.socketDescriptor());
+        return getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &size) == 0 ? peer.pid : 0;
     }
 
 } // namespace
@@ -58,9 +70,11 @@ void DriverClient::startNext()
 
     m_current = m_queue.dequeue();
     m_buffer.clear();
+    m_peer = 0;
     m_socket = new QLocalSocket(this);
 
     connect(m_socket, &QLocalSocket::connected, this, [this] {
+        m_peer = peerOf(*m_socket);
         m_socket->write(m_current.command.toLatin1() + '\n');
         m_socket->flush();
     });
@@ -98,6 +112,7 @@ void DriverClient::finish(TransportError error, const QString &detail)
     DriverReply reply;
     reply.error = error;
     reply.detail = detail;
+    reply.daemon = m_peer;
     if (error == TransportError::None)
         reply.answer = QString::fromLatin1(m_buffer.left(m_buffer.indexOf('\n'))).trimmed();
 

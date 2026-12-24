@@ -98,10 +98,14 @@ void ProfileController::finishApplying(
     if (result.error.isEmpty()) {
         if (profile.isCustom())
             m_running = StoredProfile { profile.id, *profile.curves };
+        m_known = running();
         if (!result.saved)
             emit notSavedByDriver(profile.name);
     }
     else {
+        // Without an answer, it may have been carried out all the same
+        if (result.cause == FailureCause::DriverLost)
+            m_known.reset();
         emit applyFailed(profile.name, result.error, justSaved, result.cause);
     }
 
@@ -220,24 +224,38 @@ QString ProfileController::unusedName() const
 void ProfileController::onHealthChanged()
 {
     // Whatever comes back may run something else
-    if (!m_driver->isConnected())
+    if (!m_driver->isConnected()) {
         m_running.reset();
+        m_known.reset();
+    }
     publish();
 }
 
 void ProfileController::onStatus()
 {
+    compareCurves();
     publish();
+}
 
-    // STATUS can't show that the same ID was applied with other curves, so the curves
-    // are read along with every one that names a saved profile
+/// On connecting, and whenever something else than this app may have changed them. STATUS
+/// doesn't show it when the active ID is applied again with other curves, which then goes
+/// unnoticed until the next connection: asking along with every poll isn't worth it.
+void ProfileController::compareCurves()
+{
+    if (m_reading || m_known == running())
+        return;
+    if (m_running && m_running->id != lastActiveId())
+        m_running.reset();
+    m_known = running();
     const std::optional<Profile> active = m_store->profile(activeId());
-    if (m_reading || m_driver->isOutdated() || !active || !active->isCustom())
+    if (m_driver->isOutdated() || !active || !active->isCustom())
         return;
     m_reading = true;
     m_driver->readProfile([this](const std::optional<StoredProfile> &running, const QString &) {
         m_reading = false;
         m_running = running;
+        if (!running)
+            m_known.reset(); // The next poll tries again
         publish();
     });
 }

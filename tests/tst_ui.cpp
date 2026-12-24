@@ -1,6 +1,7 @@
 // Widget behaviour, run on Qt's offscreen platform. Set CORELIQUID_GRAB_DIR to
 // also save screenshots of the window.
 
+#include "OtherProcess.h"
 #include "core/BuiltinCurves.h"
 #include "core/DriverClient.h"
 #include "core/DriverState.h"
@@ -91,6 +92,7 @@ public:
     int polls = 0;
 
     void close() { m_server.close(); }
+    void restart() { listenFromAnotherProcess(m_server); }
 
     QByteArrayList changes; ///< Every MODE and PROFILE so far
 
@@ -646,12 +648,14 @@ private slots:
         QVERIFY(shows("does not support"));
 
         app.daemon.caps = QStringLiteral("OK version=3 curves=0");
+        app.daemon.restart();
         QVERIFY(app.poll());
         QTRY_VERIFY(app.state.isOutdated());
         QVERIFY(!duplicate->isEnabled());
         QVERIFY(shows("update the driver to use custom"));
 
         app.daemon.caps = kCapsCurves;
+        app.daemon.restart();
         QVERIFY(app.poll());
         QTRY_VERIFY(duplicate->isEnabled());
         QVERIFY(!shows("does not support"));
@@ -675,6 +679,7 @@ private slots:
 
         // An update of the driver is noticed while the window is open
         app.daemon.caps = kCapsCurves;
+        app.daemon.restart();
         QVERIFY(app.poll());
         QVERIFY(app.window.findChild<QSpinBox *>()->isVisible());
         QVERIFY(!labelWith<QLabel>(app.window, QStringLiteral("Read-only")));
@@ -807,6 +812,7 @@ private slots:
         grab(window, "outdated");
 
         daemon.caps = kCapsPlain;
+        daemon.restart();
         state.pollNow();
         QTRY_VERIFY_WITH_TIMEOUT(
             labelWith<QPushButton>(window, QStringLiteral("Apply"))->isEnabled(), 3000);
@@ -1137,6 +1143,7 @@ private slots:
         QCOMPARE(notified.size(), notifications);
 
         app.daemon.caps = kCapsCurves;
+        app.daemon.restart();
         app.daemon.active = "mode=5 aio=1 sensor=1";
         QVERIFY(app.poll());
         QCOMPARE(differenceInShape(app.tray.icon()->icon(), usual, 22), 0);
