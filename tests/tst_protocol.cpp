@@ -19,7 +19,7 @@ private slots:
 
     void everyOtherModeIsSettable()
     {
-        for (Mode mode : {Mode::Silent, Mode::Balance, Mode::Game, Mode::Default, Mode::Smart})
+        for (Mode mode : { Mode::Silent, Mode::Balance, Mode::Game, Mode::Default, Mode::Smart })
             QVERIFY(isSettable(mode));
     }
 
@@ -33,8 +33,9 @@ private slots:
     {
         Curve widest;
         for (CurvePoint &point : widest)
-            point = {100, 100};
-        const QString command = profileCommand(QString(36, QLatin1Char('x')), {widest, widest, widest});
+            point = { 100, 100 };
+        const QString command
+            = profileCommand(QString(36, QLatin1Char('x')), { widest, widest, widest });
         QVERIFY(command.size() + 1 <= 255); // with its newline
     }
 
@@ -141,7 +142,7 @@ private slots:
         QVERIFY(parseStatus(QStringLiteral("OK mode=3 temp=42"))->profileId.isEmpty());
         // Would otherwise be taken for the UI's own name for Smart
         QVERIFY(parseStatus(QStringLiteral("OK mode=3 temp=42 profile=builtin:5"))
-                    ->profileId.isEmpty());
+                ->profileId.isEmpty());
     }
 
     void storedProfileIsReadBack()
@@ -164,8 +165,8 @@ private slots:
 
     void capsParsesFlagsAndModes()
     {
-        const DriverCaps caps =
-            parseCaps(QStringLiteral("OK version=4 modes=0,1,2,4,5 persist=1 curves=1 rpm=0"));
+        const DriverCaps caps
+            = parseCaps(QStringLiteral("OK version=4 modes=0,1,2,4,5 persist=1 curves=1 rpm=0"));
         QCOMPARE(caps.version, 4);
         QCOMPARE(caps.modes, settableModes());
         QVERIFY(caps.curves);

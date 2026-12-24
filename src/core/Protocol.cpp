@@ -8,27 +8,27 @@ namespace coreliquid {
 
 namespace {
 
-std::optional<int> intField(const QString &answer, const QString &key)
-{
-    const QRegularExpression field(QStringLiteral("(?:^|\\s)%1=(-?\\d+)").arg(key));
-    const QRegularExpressionMatch match = field.match(answer);
-    if (!match.hasMatch())
-        return std::nullopt;
-    return match.captured(1).toInt();
-}
+    std::optional<int> intField(const QString &answer, const QString &key)
+    {
+        const QRegularExpression field(QStringLiteral("(?:^|\\s)%1=(-?\\d+)").arg(key));
+        const QRegularExpressionMatch match = field.match(answer);
+        if (!match.hasMatch())
+            return std::nullopt;
+        return match.captured(1).toInt();
+    }
 
-QString textField(const QString &answer, const QString &key)
-{
-    const QRegularExpression field(QStringLiteral("(?:^|\\s)%1=(\\S+)").arg(key));
-    return field.match(answer).captured(1);
-}
+    QString textField(const QString &answer, const QString &key)
+    {
+        const QRegularExpression field(QStringLiteral("(?:^|\\s)%1=(\\S+)").arg(key));
+        return field.match(answer).captured(1);
+    }
 
-bool isKnownMode(int value)
-{
-    return value >= static_cast<int>(Mode::Silent) && value <= static_cast<int>(Mode::Smart);
-}
+    bool isKnownMode(int value)
+    {
+        return value >= static_cast<int>(Mode::Silent) && value <= static_cast<int>(Mode::Smart);
+    }
 
-}  // namespace
+} // namespace
 
 std::optional<DriverStatus> parseStatus(const QString &answer)
 {
@@ -52,7 +52,7 @@ std::optional<DriverStatus> parseStatus(const QString &answer)
     const std::optional<int> fan3 = intField(answer, QStringLiteral("fan3"));
     const std::optional<int> waterblock = intField(answer, QStringLiteral("wbfan"));
     if (pump && fan1 && fan2 && fan3 && waterblock)
-        status.speeds = FanSpeeds{*pump, *fan1, *fan2, *fan3, *waterblock};
+        status.speeds = FanSpeeds { *pump, *fan1, *fan2, *fan3, *waterblock };
 
     if (status.mode == Mode::Customize) {
         const QString id = textField(answer, QStringLiteral("profile"));
@@ -68,12 +68,12 @@ std::optional<StoredProfile> parseStoredProfile(const QString &answer)
         return std::nullopt;
     const QString id = textField(answer, QStringLiteral("id"));
     const std::optional<Curve> radiator = parseCurve(textField(answer, QStringLiteral("radiator")));
-    const std::optional<Curve> waterblock =
-        parseCurve(textField(answer, QStringLiteral("waterblock")));
+    const std::optional<Curve> waterblock
+        = parseCurve(textField(answer, QStringLiteral("waterblock")));
     const std::optional<Curve> pump = parseCurve(textField(answer, QStringLiteral("pump")));
     if (!isValidProfileId(id) || !radiator || !waterblock || !pump)
         return std::nullopt;
-    return StoredProfile{id, {*radiator, *waterblock, *pump}};
+    return StoredProfile { id, { *radiator, *waterblock, *pump } };
 }
 
 bool isValidProfileId(const QString &id)
@@ -106,7 +106,7 @@ DriverCaps parseCaps(const QString &answer)
 
 QVector<Mode> settableModes()
 {
-    return {Mode::Silent, Mode::Balance, Mode::Game, Mode::Default, Mode::Smart};
+    return { Mode::Silent, Mode::Balance, Mode::Game, Mode::Default, Mode::Smart };
 }
 
 bool isSettable(Mode mode)
@@ -117,12 +117,18 @@ bool isSettable(Mode mode)
 QString modeName(Mode mode)
 {
     switch (mode) {
-    case Mode::Silent:    return QCoreApplication::translate("Mode", "Silent");
-    case Mode::Balance:   return QCoreApplication::translate("Mode", "Balance");
-    case Mode::Game:      return QCoreApplication::translate("Mode", "Game");
-    case Mode::Customize: return QCoreApplication::translate("Mode", "Customize");
-    case Mode::Default:   return QCoreApplication::translate("Mode", "Default");
-    case Mode::Smart:     return QCoreApplication::translate("Mode", "Smart");
+    case Mode::Silent:
+        return QCoreApplication::translate("Mode", "Silent");
+    case Mode::Balance:
+        return QCoreApplication::translate("Mode", "Balance");
+    case Mode::Game:
+        return QCoreApplication::translate("Mode", "Game");
+    case Mode::Customize:
+        return QCoreApplication::translate("Mode", "Customize");
+    case Mode::Default:
+        return QCoreApplication::translate("Mode", "Default");
+    case Mode::Smart:
+        return QCoreApplication::translate("Mode", "Smart");
     }
     return QCoreApplication::translate("Mode", "Mode %1").arg(static_cast<int>(mode));
 }
@@ -136,7 +142,7 @@ QString profileCommand(const QString &id, const FanCurves &curves)
 {
     return QStringLiteral("PROFILE %1 %2 %3 %4")
         .arg(id, serializeCurve(curves.radiator), serializeCurve(curves.waterblock),
-             serializeCurve(curves.pump));
+            serializeCurve(curves.pump));
 }
 
 bool isUnsaved(const QString &answer)
@@ -156,4 +162,4 @@ QString socketPath()
                              : QString::fromLocal8Bit(fromEnv);
 }
 
-}  // namespace coreliquid
+} // namespace coreliquid
