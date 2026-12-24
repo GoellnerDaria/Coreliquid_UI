@@ -40,8 +40,8 @@ public:
             connect(client, &QLocalSocket::readyRead, this, [this, client] {
                 const QByteArray command = client->readAll().trimmed();
                 client->write(command == "CAPS" ? caps.toLatin1()
-                        : command == "STATUS"   ? "OK " + active
-                            + " temp=48 pump=1694 fan1=1000 fan2=1001 "
+                        : command == "STATUS"   ? "OK " + active + " temp=" + temperature
+                            + " pump=1694 fan1=1000 fan2=1001 "
                               "fan3=1002 wbfan=589"
                         : command == "GETPROFILE" ? stored
                                                   : change);
@@ -55,6 +55,7 @@ public:
 
     QString caps;
     QByteArray active = "mode=5";
+    QByteArray temperature = "48";
     QByteArray stored = "ERR no profile configured";
     QByteArray change = "OK"; ///< The answer to MODE and PROFILE
 
@@ -395,6 +396,61 @@ private slots:
             QVERIFY(apply->isEnabled());
             QVERIFY(trayAction(tray, QStringLiteral("Silent"))->isEnabled());
         }
+        QCOMPARE(notified.size(), 2);
+    }
+
+    void failedSensorIsExplainedBesideOtherProblems()
+    {
+        Daemon daemon(sock(), kCapsCurves);
+        DriverClient client(sock());
+        DriverState state(&client);
+        ServiceControl service;
+        ProfileStore store(m_dir.filePath(QStringLiteral("i.ini")));
+        ProfileController controller(&state, &store);
+        ProblemMonitor problems(&state);
+        MainWindow window(&state, &service, &store, &controller, &problems);
+        TrayController tray(&state, &store, &controller, &problems);
+        QSignalSpy notified(&tray, &TrayController::notified);
+        QSignalSpy polled(&state, &DriverState::statusChanged);
+        window.show();
+        state.start();
+        QTRY_VERIFY_WITH_TIMEOUT(state.isConnected(), 3000);
+        const auto poll = [&] {
+            const qsizetype before = polled.size();
+            state.pollNow();
+            QTRY_VERIFY_WITH_TIMEOUT(polled.size() > before, 3000);
+        };
+        const auto shows = [&](const char *text) {
+            const auto *label = labelWith<QLabel>(window, QString::fromUtf8(text));
+            return label && label->isVisible();
+        };
+        QVERIFY(shows("48 °C"));
+
+        daemon.active = "mode=5 aio=1 sensor=0";
+        daemon.temperature = "0";
+        poll();
+        poll();
+        QVERIFY(shows("CPU temperature cannot be read"));
+        QVERIFY(shows("For safety"));
+        QVERIFY(shows("—"));
+        QVERIFY(!shows("0 °C"));
+        QCOMPARE(notified.size(), 1);
+        // Unlike without a cooler, switching works
+        QVERIFY(labelWith<QPushButton>(window, QStringLiteral("Apply"))->isEnabled());
+        grab(window, "sensor");
+
+        daemon.active = "mode=5 aio=0 sensor=0";
+        poll();
+        QVERIFY(shows("CPU temperature cannot be read"));
+        QVERIFY(shows("cooler is not connected"));
+        QCOMPARE(notified.size(), 2);
+        grab(window, "cooler-and-sensor");
+
+        daemon.active = "mode=5 aio=1 sensor=1";
+        daemon.temperature = "48";
+        poll();
+        QVERIFY(!shows("CPU temperature cannot be read"));
+        QVERIFY(shows("48 °C"));
         QCOMPARE(notified.size(), 2);
     }
 };

@@ -38,12 +38,13 @@ std::optional<DriverStatus> parseStatus(const QString &answer)
 
     DriverStatus status;
     status.mode = static_cast<Mode>(*mode);
-    // interface.md section 4: temp=0 means no reading yet, not 0 degrees
+    // interface.md section 4: temp=0 means no reading, not 0 degrees
     const std::optional<int> temperature = intField(answer, QStringLiteral("temp"));
     if (temperature && *temperature != 0)
         status.temperature = temperature;
 
     status.coolerConnected = intField(answer, QStringLiteral("aio")) != 0;
+    status.sensorWorking = intField(answer, QStringLiteral("sensor")) != 0;
 
     const std::optional<int> pump = intField(answer, QStringLiteral("pump"));
     const std::optional<int> fan1 = intField(answer, QStringLiteral("fan1"));

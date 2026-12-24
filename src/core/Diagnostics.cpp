@@ -121,7 +121,7 @@ HealthReport describeHealth(Health health)
         break;
     case Health::ServiceFailed:
         report.title = tr("The driver service has failed");
-        report.message = tr("It may not have found a CPU temperature sensor. Its log says why.");
+        report.message = tr("It stopped because of an error. Its log says why.");
         report.fixCommand = QStringLiteral("journalctl -u %1 -n 50 --no-pager").arg(unit);
         report.canRestart = true;
         break;

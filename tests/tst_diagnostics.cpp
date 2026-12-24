@@ -76,6 +76,13 @@ private slots:
         }
     }
 
+    void aFailedServiceIsNotBlamedOnTheSensor()
+    {
+        // The daemon keeps running without one
+        QVERIFY(!describeHealth(Health::ServiceFailed)
+                .message.contains(QStringLiteral("sensor"), Qt::CaseInsensitive));
+    }
+
     void reloginDoesNotSuggestUsermodAgain()
     {
         QVERIFY(describeHealth(Health::NeedsRelogin).fixCommand.isEmpty());

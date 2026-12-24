@@ -38,9 +38,10 @@ struct FanSpeeds {
 /// One parsed STATUS answer.
 struct DriverStatus {
     Mode mode = Mode::Smart;
-    std::optional<int> temperature;  ///< Empty until the daemon's first sensor read
+    std::optional<int> temperature;  ///< Empty while the daemon has no reading
     std::optional<FanSpeeds> speeds;
     bool coolerConnected = true;  ///< Assumed when the daemon doesn't say
+    bool sensorWorking = true;  ///< Likewise. The cooler runs as if hot while this is false.
     QString profileId;  ///< Only with Mode::Customize. Empty if the daemon gave no usable ID.
 };
 

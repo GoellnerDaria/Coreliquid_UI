@@ -63,6 +63,16 @@ private slots:
         QVERIFY(parseStatus(QStringLiteral("OK mode=5 temp=42"))->coolerConnected);
     }
 
+    void statusSaysWhetherTheSensorWorks()
+    {
+        const auto failed = parseStatus(QStringLiteral("OK mode=5 temp=0 aio=1 sensor=0"));
+        QVERIFY(!failed->sensorWorking);
+        QVERIFY(!failed->temperature);
+        QVERIFY(parseStatus(QStringLiteral("OK mode=5 temp=42 aio=1 sensor=1"))->sensorWorking);
+        // Daemons without the field exited without a sensor
+        QVERIFY(parseStatus(QStringLiteral("OK mode=5 temp=42 aio=1"))->sensorWorking);
+    }
+
     void statusTreatsZeroAsNoReading()
     {
         QVERIFY(!parseStatus(QStringLiteral("OK mode=2 temp=0"))->temperature);

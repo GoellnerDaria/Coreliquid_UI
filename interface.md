@@ -160,17 +160,19 @@ Liveness check. Use it to tell "socket file exists but nothing is listening"
 
 ```
 → STATUS
-← OK mode=5 temp=42 aio=1
+← OK mode=5 temp=42 aio=1 sensor=1
 ```
 
 - `mode` — the currently active cooling mode, `0`–`5` (see [§5](#5-cooling-modes)).
-- `temp` — the last CPU temperature in whole °C that the daemon read and pushed
-  to the AIO. It is **`0` until the first sensor read completes**, so a UI that
-  connects right after service start can legitimately see `temp=0`. Render that
-  as "—", not as "0 °C".
+- `temp` — the last CPU temperature in whole °C that the daemon read. It is **`0`
+  while there is none**, which goes with `sensor=0`, and never the value the cooler is
+  sent instead. An older daemon can also send `temp=0`. Render it as "—", not as "0 °C".
 - `aio` — `1` while the cooler is connected and takes writes, otherwise `0`. See
   [Cooler disconnected](#cooler-disconnected). Daemons that don't send it only ran
   with a cooler, so treat a missing field as `1`.
+- `sensor` — `1` while the CPU temperature is being read, otherwise `0`. See
+  [Sensor failed](#sensor-failed). Daemons that don't send it exited without a sensor, so
+  treat a missing field as `1`.
 
 Parse permissively — match `mode=(\d+)` and `temp=(-?\d+)` rather than splitting
 on fixed positions, so added fields don't break your client.
@@ -178,14 +180,14 @@ on fixed positions, so added fields don't break your client.
 Once the AIO has answered a speed request, the answer also carries RPM readings:
 
 ```
-← OK mode=5 temp=42 aio=1 pump=1694 fan1=1180 fan2=1176 fan3=1181 wbfan=589
+← OK mode=5 temp=42 aio=1 sensor=1 pump=1694 fan1=1180 fan2=1176 fan3=1181 wbfan=589
 ```
 
 While a custom profile is active, `mode` is `3` and `profile` carries its ID. The
 field is absent in every other mode:
 
 ```
-← OK mode=3 temp=42 aio=1 profile=3f2b8c1e-9d4a-4f6b-8e7c-0123456789ab pump=1694 …
+← OK mode=3 temp=42 aio=1 sensor=1 profile=3f2b8c1e-9d4a-4f6b-8e7c-0123456789ab pump=1694 …
 ```
 
 The speed fields are left out entirely while no reading is available, which includes
@@ -207,6 +209,20 @@ Until then `mode` and `profile` name what will run once the cooler is back. `MOD
 `PROFILE` are answered with `ERR cooler not connected`, change nothing and aren't made
 up for later. A failed write can be a passing fault. After it `aio` may be `1` again on
 the next poll, even though the request that hit it was refused.
+
+#### Sensor failed
+
+After three failed readings in a row, about 6 seconds, the daemon answers
+`temp=0 sensor=0` and tells the cooler 100 °C, in every mode, so that it cools as if the
+CPU were hot. A reading below 1 °C or above 150 °C counts as failed. During the first two
+failures `STATUS` still reports the last good reading with `sensor=1`, and the cooler is
+sent the same. If there is no usable reading at startup, the daemon doesn't wait:
+its first answer already says `sensor=0`.
+
+Meanwhile it tries the sensor it knows every 2 seconds, and searches for a supported one
+every 30 seconds. The first good reading ends it: `sensor=1`, with the real temperature.
+`MODE` and `PROFILE` work as usual, and so does everything about the cooler: `aio` and
+`sensor` are independent, and both can be `0`.
 
 ### `MODE <n>`
 
@@ -375,9 +391,10 @@ Map each of these to a distinct UI state — they need different user actions.
 | `ERR incomplete request` | the newline was missing or late | client bug — end the command with `\n` |
 | `aio=0` in `STATUS` | the cooler is disconnected or refuses writes; the daemon keeps retrying | check the USB connection, for as long as it lasts |
 | `ERR cooler not connected` | the same, noticed by a change; the previous choice stays | check the USB connection |
+| `sensor=0` in `STATUS` | the CPU temperature can't be read; the cooler runs as if the CPU were hot, and the daemon keeps trying | explain why it is loud, for as long as it lasts |
 | `OK saved=0` | the change is active but will be lost on restart | say so; the daemon's log has the reason, often a full disk |
 | `ERR unsupported mode n` | mode 3, or out of range | should not reach the daemon; validate in the UI |
-| socket disappears while running | service stopped, or daemon exited on its own (below) | fall back to the "not running" state, retry periodically |
+| socket disappears while running | service stopped, or an older daemon exited on its own (below) | fall back to the "not running" state, retry periodically |
 
 **Stale sockets are real.** Only `SIGTERM` stops the daemon cleanly (and shutdown
 takes up to 2 s, until the current sleep ends). A daemon killed with `SIGINT`
@@ -386,11 +403,11 @@ then get `ECONNREFUSED` instead of `ENOENT`. Under systemd this window is short:
 `RuntimeDirectory=` removes the directory on stop and `Restart=on-failure`
 brings the daemon back.
 
-**The daemon can exit by itself.** Its main loop only starts if libsensors
-exposes a `coretemp` or `k10temp` chip with a `temp1` input. On a machine where
-it doesn't, the daemon logs why and exits with status 1, so the unit shows as
-failed. An older daemon exits with status 0, so the unit just goes inactive. A
-missing cooler ends only a daemon without `aio` in `STATUS`.
+**The daemon doesn't exit by itself.** Neither a missing cooler nor a missing sensor
+ends it, `STATUS` reports them instead. A unit in the failed state means that it crashed
+or couldn't be started, for instance because of a wrong path in `ExecStart`. Only older
+daemons end without hardware: those without `sensor` in `STATUS` need a `coretemp` or
+`k10temp` chip with a `temp1` input, and those without `aio` also a cooler.
 
 ---
 
@@ -459,13 +476,16 @@ class CoreLiquid:
         mode = re.search(r" mode=(\d+)", answer)
         temp = re.search(r" temp=(-?\d+)", answer)
         aio = re.search(r" aio=(\d+)", answer)
+        sensor = re.search(r" sensor=(\d+)", answer)
         profile = re.search(r" profile=(\S+)", answer)
         return {
             "mode": int(mode.group(1)) if mode else None,
-            # temp is 0 until the first sensor read; treat that as "unknown"
+            # temp is 0 while there is no reading; treat that as "unknown"
             "temp": int(temp.group(1)) if temp else None,
             # absent from older daemons, which only ran with a cooler
             "cooler": aio is None or aio.group(1) != "0",
+            # absent from older daemons, which exited without a sensor
+            "sensor": sensor is None or sensor.group(1) != "0",
             # only while a custom profile is active
             "profile": profile.group(1) if profile else None,
         }
@@ -551,6 +571,7 @@ export async function status() {
     mode: Number(a.match(/mode=(\d+)/)?.[1] ?? NaN),
     temp: Number(a.match(/temp=(-?\d+)/)?.[1] ?? NaN),
     cooler: a.match(/ aio=(\d+)/)?.[1] !== "0",
+    sensor: a.match(/ sensor=(\d+)/)?.[1] !== "0",
   };
 }
 
@@ -715,7 +736,10 @@ All in `src/my_msi_driver.c`:
 | `aio_connect()`, `aio_retry()` | open the AIO, re-apply the current choice, and only then set `aio=1` |
 | `state_save()`, `state_load()` | the saved state |
 | `control_poll()` | serves clients during the 2 s gap between temperature reads |
-| `monitor_cpu_temperature()` | the daemon loop; updates `current_temp`, pushes it to the AIO |
+| `read_cpu_temperature()` | updates `current_temp`; decides when a failing sensor counts as failed |
+| `sensor_find()` | the search for a supported sensor, at startup and every 30 s while there is no reading |
+| `cooler_temperature()` | what the AIO is sent: the reading, or 100 °C without one |
+| `monitor_cpu_temperature()` | the daemon loop: serve clients, retry, read, push to the AIO |
 | `set_fan_mode()`, `apply_curves()` | HID reports `0x40`/`0x41` that apply a mode or profile |
 
 Constants worth knowing: `CONTROL_DIR`, `CONTROL_SOCK` and `CONTROL_GROUP` at
@@ -735,9 +759,10 @@ daemon without `CAPS`, `--v3` for the last one before `PROFILE`, which answers `
 with `version=3`, `--no-curves` for one built without curve support, or
 `--unsaved` for one that can't save and answers every change with `OK saved=0`.
 
-`--no-cooler` starts it with the cooler disconnected. To unplug the cooler and plug it
-in while the mock runs, send it `MOCK aio=0` and `MOCK aio=1`. Only the mock knows
-this command.
+`--no-cooler` starts it with the cooler disconnected, and `--no-sensor` without a CPU
+temperature. To change that while the mock runs, send it `MOCK aio=0` or `MOCK sensor=0`,
+and the same with `1` to repair it. Only the mock knows this command. It reports
+`sensor=0` at once, where the daemon first takes three failed readings.
 
 Point your client at `/tmp/coreliquid-mock.sock` — make the path a constructor
 argument or an env var (`CORELIQUID_SOCKET`) so switching between mock and real
@@ -752,7 +777,7 @@ To exercise the error paths: kill the mock (→ `ENOENT`), `chmod 000` the socke
 
 - [ ] Five selectable modes; mode 3 only through a custom profile, when `CAPS` allows it.
 - [ ] Live temperature from `STATUS`, polled every 1–2 s, on a worker thread.
-- [ ] `temp=0` rendered as "—" (no reading yet), not as 0 °C.
+- [ ] `temp=0` rendered as "—" (no reading), not as 0 °C.
 - [ ] What is active comes from the daemon only: `mode` and `profile` in `STATUS`, or
       its `OK` to a change. Another client can change it at any time.
 - [ ] A mode or profile is sent only when the user asks, never on a reconnect.
@@ -764,6 +789,7 @@ To exercise the error paths: kill the mock (→ `ENOENT`), `chmod 000` the socke
 - [ ] The "in the group but not logged in again yet" case called out separately.
 - [ ] Reconnect with backoff while the daemon is down; never a tight retry loop.
 - [ ] `aio=0` shown for as long as it lasts, with one notification per occurrence.
+- [ ] `sensor=0` shown the same way, with the reason why the cooler is loud.
 - [ ] `OK saved=0` shown as a warning: the change is active but will be lost on a restart.
 - [ ] Requests serialized through one queue; never concurrent connections.
 - [ ] Socket path configurable, for the mock and for non-standard installs.

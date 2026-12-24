@@ -16,6 +16,7 @@ class DriverState;
 /// In the order they are shown, the most urgent first.
 enum class Problem {
     CoolerDisconnected,
+    SensorFailed,
 };
 
 struct ProblemReport {

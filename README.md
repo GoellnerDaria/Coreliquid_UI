@@ -88,7 +88,7 @@ design rather than just the code:
   Polling faster gains nothing — the daemon only reads the sensor every 2 s.
 - **Never block the UI thread on the socket.** `QLocalSocket` is used
   asynchronously, so no worker thread is needed.
-- **`temp=0` means "no reading yet"**, not 0 °C. Render it as "—".
+- **`temp=0` means "no reading"**, not 0 °C. Render it as "—".
 - **`OK` means the cooler took it**, and `OK saved=0` that the driver will forget it
   on a restart, which the UI warns about.
 - **A custom profile is one `PROFILE` command**, all or nothing. `curves=1` in `CAPS`
@@ -109,6 +109,9 @@ design rather than just the code:
   window says so for as long as it lasts, with one notification per occurrence.
   Applying is disabled meanwhile, because the daemon would refuse it, and it resumes
   the active profile by itself.
+- **`sensor=0` means the CPU temperature can't be read.** The daemon then runs the
+  cooler as if the CPU were hot, and the window explains why it is loud, again with one
+  notification per occurrence. Applying still works.
 
 `interface.md` section 14 is the acceptance checklist for the UI.
 
@@ -138,11 +141,12 @@ one command per connection, the 200 ms limit on a request, `temp=0` before the f
 read, the curve limits. `--old` acts like a daemon without `CAPS`, `--v3` like the
 last one before `PROFILE`, with `version=3` in `CAPS`, `--no-curves`
 like one built without curve support, and `--unsaved` like one that can't save a
-change. `--no-cooler` starts with the cooler disconnected. To unplug it and plug it in
-while the mock runs:
+change. `--no-cooler` starts with the cooler disconnected, and `--no-sensor`
+without a CPU temperature. To change either while the mock runs:
 
 ```bash
-echo MOCK aio=0 | nc -U /tmp/coreliquid-mock.sock    # aio=1 to plug it in
+echo MOCK aio=0 | nc -U /tmp/coreliquid-mock.sock       # aio=1 to plug it in
+echo MOCK sensor=0 | nc -U /tmp/coreliquid-mock.sock    # sensor=1 to repair it
 ```
 
 To exercise the error paths: kill it (→ `ENOENT`),

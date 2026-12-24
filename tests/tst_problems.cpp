@@ -59,11 +59,16 @@ private slots:
         QCOMPARE(problemsIn(status), Problems());
         status.coolerConnected = false;
         QCOMPARE(problemsIn(status), Problems { Problem::CoolerDisconnected });
+        status.sensorWorking = false;
+        QCOMPARE(
+            problemsIn(status), (Problems { Problem::CoolerDisconnected, Problem::SensorFailed }));
+        status.coolerConnected = true;
+        QCOMPARE(problemsIn(status), Problems { Problem::SensorFailed });
     }
 
     void everyProblemExplainsItself()
     {
-        for (Problem problem : { Problem::CoolerDisconnected }) {
+        for (Problem problem : { Problem::CoolerDisconnected, Problem::SensorFailed }) {
             QVERIFY(!describeProblem(problem).title.isEmpty());
             QVERIFY(!describeProblem(problem).message.isEmpty());
         }
@@ -108,6 +113,19 @@ private slots:
         poll(answered);
         QCOMPARE(monitor.current(), disconnected);
         QCOMPARE(occurred.size(), 2);
+
+        // A second problem is news, the one that is already there isn't
+        daemon->status = "OK mode=5 temp=0 aio=0 sensor=0";
+        poll(answered);
+        poll(answered);
+        QCOMPARE(
+            monitor.current(), (Problems { Problem::CoolerDisconnected, Problem::SensorFailed }));
+        QCOMPARE(occurred.size(), 3);
+        QCOMPARE(occurred.last().first().value<Problem>(), Problem::SensorFailed);
+        daemon->status = "OK mode=5 temp=0 aio=1 sensor=0";
+        poll(answered);
+        QCOMPARE(monitor.current(), Problems { Problem::SensorFailed });
+        QCOMPARE(occurred.size(), 3);
     }
 };
 
