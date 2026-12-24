@@ -63,9 +63,16 @@ src/
     SingleInstance    a second launch shows the first window
     Autostart         the start-at-login entry
   ui/
-    MainWindow        readings, profile list, curve editor
-    CurveChart        one draggable curve
+    MainWindow        puts the parts below together
+    ProblemArea       what is wrong right now, one ErrorBanner each
     ErrorBanner       one problem, the fix, the Start/Restart buttons
+    StatusStrip       live readings and the active profile
+    ActiveNote        the running profile is unknown, or not as saved
+    ProfileList       the profiles to choose from
+    ProfilePage       the selected profile, its curves, Apply
+    CurveChart        one draggable curve
+    ProfileActions    the dialogs to create, copy, rename and delete
+    SettingsBar       staying in the tray, start at login
     TrayController    tray icon, quick switch, notifications
 tests/                QtTest; one executable per test file
 tools/

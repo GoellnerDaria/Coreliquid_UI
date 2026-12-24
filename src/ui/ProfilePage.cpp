@@ -1,0 +1,133 @@
+#include "ui/ProfilePage.h"
+
+#include "core/DriverState.h"
+#include "core/ProfileController.h"
+#include "core/ProfileStore.h"
+#include "ui/CurveChart.h"
+
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QPushButton>
+#include <QVBoxLayout>
+
+namespace coreliquid {
+
+namespace {
+
+    QString modeDescription(Mode mode)
+    {
+        switch (mode) {
+        case Mode::Silent:
+            return ProfilePage::tr("Quietest firmware curve.");
+        case Mode::Balance:
+            return ProfilePage::tr("Balances noise and cooling.");
+        case Mode::Game:
+            return ProfilePage::tr("Favours cooling under sustained load.");
+        case Mode::Default:
+            return ProfilePage::tr("Constant speed.");
+        case Mode::Smart:
+            return ProfilePage::tr("The cooler's own adaptive curve.");
+        case Mode::Customize:
+            break;
+        }
+        return { };
+    }
+
+} // namespace
+
+ProfilePage::ProfilePage(
+    DriverState *driver, ProfileStore *store, ProfileController *controller, QWidget *parent)
+    : QWidget(parent)
+    , m_driver(driver)
+    , m_store(store)
+    , m_controller(controller)
+    , m_detail(new QLabel(this))
+    , m_editor(new QWidget(this))
+    , m_radiator(new CurveChart(FanGroup::Radiator, tr("Radiator fans"), m_editor))
+    , m_waterblock(new CurveChart(FanGroup::Waterblock, tr("Waterblock fan"), m_editor))
+    , m_pump(new CurveChart(FanGroup::Pump, tr("Pump"), m_editor))
+    , m_curveNote(new QLabel(this))
+    , m_apply(new QPushButton(tr("Apply"), this))
+{
+    m_detail->setWordWrap(true);
+    m_curveNote->setWordWrap(true);
+    m_curveNote->setText(tr("Custom fan curves are not available yet: the installed driver "
+                            "does not support them. The built-in modes still work."));
+
+    auto *charts = new QHBoxLayout(m_editor);
+    charts->setContentsMargins(0, 0, 0, 0);
+    for (CurveChart *chart : { m_radiator, m_waterblock, m_pump }) {
+        charts->addWidget(chart);
+        connect(chart, &CurveChart::curveEdited, this, &ProfilePage::saveEditedCurves);
+    }
+
+    m_apply->setDefault(true);
+    connect(m_apply, &QPushButton::clicked, this, [this] { m_controller->apply(m_id); });
+    auto *applyRow = new QHBoxLayout;
+    applyRow->addStretch();
+    applyRow->addWidget(m_apply);
+
+    auto *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->addWidget(m_detail);
+    layout->addWidget(m_editor, 1);
+    layout->addWidget(m_curveNote);
+    layout->addStretch();
+    layout->addLayout(applyRow);
+
+    // A STATUS can settle the outcome of an apply, or reveal an outside change
+    connect(driver, &DriverState::statusChanged, this, &ProfilePage::refreshApply);
+    connect(driver, &DriverState::capsChanged, this, &ProfilePage::refresh);
+    connect(driver, &DriverState::healthChanged, this, &ProfilePage::refresh);
+    connect(store, &ProfileStore::changed, this, &ProfilePage::refresh);
+    connect(controller, &ProfileController::stateChanged, this, &ProfilePage::refreshApply);
+    refresh();
+}
+
+void ProfilePage::setProfile(const QString &id)
+{
+    m_id = id;
+    refresh();
+}
+
+void ProfilePage::refresh()
+{
+    const std::optional<Profile> profile = m_store->profile(m_id);
+    const bool curvesSupported = m_driver->caps().curves;
+    const bool custom = profile && profile->isCustom();
+
+    m_editor->setVisible(custom && curvesSupported);
+    // Until connected, what the driver supports isn't known. The banner covers an old one.
+    m_curveNote->setVisible(m_driver->isConnected() && !m_driver->isOutdated() && !curvesSupported);
+
+    if (custom) {
+        m_radiator->setCurve(profile->curves->radiator);
+        m_waterblock->setCurve(profile->curves->waterblock);
+        m_pump->setCurve(profile->curves->pump);
+        m_detail->setText(tr("Drag the points to shape each curve. Changes are saved "
+                             "automatically; press Apply to send them to the cooler."));
+    }
+    else if (profile) {
+        m_detail->setText(modeDescription(profile->mode));
+    }
+    refreshApply();
+}
+
+void ProfilePage::refreshApply()
+{
+    const std::optional<Profile> profile = m_store->profile(m_id);
+    const QString reason = profile ? m_controller->cannotApplyReason(*profile) : QString();
+    m_apply->setEnabled(profile && reason.isEmpty());
+    m_apply->setToolTip(reason);
+}
+
+void ProfilePage::saveEditedCurves()
+{
+    const FanCurves curves { m_radiator->curve(), m_waterblock->curve(), m_pump->curve() };
+    const QString reason = validateCurves(curves);
+    if (reason.isEmpty())
+        m_store->updateCurves(m_id, curves);
+    emit curvesEdited(reason);
+}
+
+} // namespace coreliquid

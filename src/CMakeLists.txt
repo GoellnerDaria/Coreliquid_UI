@@ -35,12 +35,26 @@ target_link_libraries(coreliquid_core
 # coreliquid_widgets - the windows, separate from main() so tests can use them
 # ---------------------------------------------------------------------------
 add_library(coreliquid_widgets STATIC
+        ui/ActiveNote.cpp
+        ui/ActiveNote.h
         ui/CurveChart.cpp
         ui/CurveChart.h
         ui/ErrorBanner.cpp
         ui/ErrorBanner.h
         ui/MainWindow.cpp
         ui/MainWindow.h
+        ui/ProblemArea.cpp
+        ui/ProblemArea.h
+        ui/ProfileActions.cpp
+        ui/ProfileActions.h
+        ui/ProfileList.cpp
+        ui/ProfileList.h
+        ui/ProfilePage.cpp
+        ui/ProfilePage.h
+        ui/SettingsBar.cpp
+        ui/SettingsBar.h
+        ui/StatusStrip.cpp
+        ui/StatusStrip.h
         ui/TrayController.cpp
         ui/TrayController.h)
 
