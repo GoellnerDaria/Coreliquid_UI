@@ -1,11 +1,11 @@
 #include "ui/CurveEditor.h"
 
 #include "ui/CurveChart.h"
+#include "ui/PaintedIcon.h"
 #include "ui/Theme.h"
 
 #include <QButtonGroup>
 #include <QHBoxLayout>
-#include <QIconEngine>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPainter>
@@ -20,7 +20,7 @@ namespace coreliquid {
 namespace {
 
     /// The line a group has in the chart, so that the switch is also the legend.
-    class LineEngine : public QIconEngine {
+    class LineEngine : public PaintedIconEngine {
     public:
         LineEngine(FanGroup group, bool selected)
             : m_group(group)
@@ -40,15 +40,6 @@ namespace {
             // Ends early, for some distance to the text
             painter->drawLine(QPointF(0, 8), QPointF(rect.width() / scale - 4, 8));
             painter->restore();
-        }
-
-        QPixmap pixmap(const QSize &size, QIcon::Mode mode, QIcon::State state) override
-        {
-            QPixmap pixmap(size);
-            pixmap.fill(Qt::transparent);
-            QPainter painter(&pixmap);
-            paint(&painter, QRect(QPoint(), size), mode, state);
-            return pixmap;
         }
 
         QIconEngine *clone() const override { return new LineEngine(*this); }
@@ -159,13 +150,11 @@ QWidget *CurveEditor::createValues()
 
     // Whatever comes of it is shown, also when the limits leave the point where it was
     connect(m_temperature, &QSpinBox::valueChanged, this, [this](int temperature) {
-        const Curve &curve = m_chart->curves().of(m_chart->group());
-        m_chart->moveSelectedPoint({ temperature, curve[m_chart->selectedPoint()].duty });
+        m_chart->moveSelectedPoint({ temperature, m_chart->point().duty });
         showPoint();
     });
     connect(m_duty, &QSpinBox::valueChanged, this, [this](int duty) {
-        const Curve &curve = m_chart->curves().of(m_chart->group());
-        m_chart->moveSelectedPoint({ curve[m_chart->selectedPoint()].temperature, duty });
+        m_chart->moveSelectedPoint({ m_chart->point().temperature, duty });
         showPoint();
     });
     for (const QSpinBox *box : { m_temperature, m_duty })
@@ -177,16 +166,16 @@ QWidget *CurveEditor::createValues()
 void CurveEditor::showPoint()
 {
     const int index = m_chart->selectedPoint();
-    const Curve &curve = m_chart->curves().of(m_chart->group());
-    const PointLimits limits = pointLimits(curve, index, m_chart->group());
+    const CurvePoint point = m_chart->point();
+    const PointLimits limits = pointLimits(m_chart->curve(), index, m_chart->group());
     const bool isLast = index == kCurvePoints - 1;
 
     m_point->setText(tr("Point %1:").arg(index + 1));
     const QSignalBlocker temperatureBlocker(m_temperature);
     const QSignalBlocker dutyBlocker(m_duty);
-    m_temperature->setValue(curve[index].temperature);
+    m_temperature->setValue(point.temperature);
     m_temperature->setAccessibleName(tr("Temperature of point %1 in °C").arg(index + 1));
-    m_duty->setValue(curve[index].duty);
+    m_duty->setValue(point.duty);
     m_duty->setAccessibleName(tr("Speed of point %1 in percent").arg(index + 1));
     m_duty->setEnabled(!isLast);
 
@@ -224,18 +213,16 @@ void CurveEditor::finishEdit()
 
 bool CurveEditor::hasUnfinishedEntry() const
 {
-    const FanGroup group = m_chart->group();
-    const Curve &curve = m_chart->curves().of(group);
-    const int index = m_chart->selectedPoint();
+    const Curve &curve = m_chart->curve();
+    const CurvePoint before = m_chart->point();
     // An empty field goes back to the value it had
-    const auto typed = [](const QSpinBox *box, int before) {
+    const auto typed = [](const QSpinBox *box, int current) {
         bool isNumber = false;
         const int value = box->cleanText().toInt(&isNumber);
-        return isNumber ? value : before;
+        return isNumber ? value : current;
     };
-    const CurvePoint to { typed(m_temperature, curve[index].temperature),
-        typed(m_duty, curve[index].duty) };
-    return movePoint(curve, index, to, group) != curve;
+    const CurvePoint to { typed(m_temperature, before.temperature), typed(m_duty, before.duty) };
+    return movePoint(curve, m_chart->selectedPoint(), to, m_chart->group()) != curve;
 }
 
 void CurveEditor::focusChart()

@@ -26,6 +26,9 @@ public:
     const FanCurves &curves() const { return m_curves; }
     FanGroup group() const { return m_group; }
     int selectedPoint() const { return m_selected; }
+    /// The curve that is being worked on, and the selected point of it.
+    const Curve &curve() const { return m_curves.of(m_group); }
+    CurvePoint point() const { return curve()[m_selected]; }
 
     /// Each of these ends a drag without reporting it.
     void setCurves(const FanCurves &curves);
@@ -71,7 +74,6 @@ private:
         QPointF offset; ///< From the mouse to the middle of the point
     };
 
-    const Curve &curve() const { return m_curves.of(m_group); }
     QRectF plotArea() const;
     QPointF position(CurvePoint point) const;
     CurvePoint valueAt(const QPointF &position) const;

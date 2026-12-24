@@ -59,6 +59,8 @@ add_library(coreliquid_widgets STATIC
         ui/MainWindow.h
         ui/Outcomes.cpp
         ui/Outcomes.h
+        ui/PaintedIcon.cpp
+        ui/PaintedIcon.h
         ui/ProblemArea.cpp
         ui/ProblemArea.h
         ui/ProfileActions.cpp

@@ -1,6 +1,7 @@
 #include "ui/Glyph.h"
 
-#include <QIconEngine>
+#include "ui/PaintedIcon.h"
+
 #include <QPainter>
 #include <QPainterPath>
 
@@ -8,7 +9,7 @@ namespace coreliquid {
 
 namespace {
 
-    class GlyphEngine : public QIconEngine {
+    class GlyphEngine : public PaintedIconEngine {
     public:
         explicit GlyphEngine(Glyph glyph)
             : m_glyph(glyph)
@@ -19,15 +20,6 @@ namespace {
         {
             paintGlyph(*painter, m_glyph, rect,
                 mode == QIcon::Disabled ? colors().mutedText : colors().text);
-        }
-
-        QPixmap pixmap(const QSize &size, QIcon::Mode mode, QIcon::State state) override
-        {
-            QPixmap pixmap(size);
-            pixmap.fill(Qt::transparent);
-            QPainter painter(&pixmap);
-            paint(&painter, QRect(QPoint(), size), mode, state);
-            return pixmap;
         }
 
         QIconEngine *clone() const override { return new GlyphEngine(*this); }

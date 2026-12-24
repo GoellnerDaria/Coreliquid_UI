@@ -163,12 +163,12 @@ void CurveChart::describe()
         setAccessibleDescription(all);
         return;
     }
-    const CurvePoint point = curve()[m_selected];
+    const CurvePoint selected = point();
     setAccessibleName(tr("%1 curve, point %2 of %3: %4 at %5")
             .arg(groupName(m_group))
             .arg(m_selected + 1)
             .arg(kCurvePoints)
-            .arg(percent(point.duty), degrees(point.temperature)));
+            .arg(percent(selected.duty), degrees(selected.temperature)));
     setAccessibleDescription(tr("The arrow keys move the point, with Shift in larger steps. Page "
                                 "Up and Page Down choose another point. %1")
             .arg(all));
@@ -273,7 +273,7 @@ void CurveChart::keyPressEvent(QKeyEvent *event)
     }
 
     const int step = modifiers & Qt::ShiftModifier ? kLargeStep : 1;
-    CurvePoint to = curve()[m_selected];
+    CurvePoint to = point();
     switch (event->key()) {
     case Qt::Key_Left:
         to.temperature -= step;
