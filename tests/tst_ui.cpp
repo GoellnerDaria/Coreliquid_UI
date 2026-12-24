@@ -763,6 +763,74 @@ private slots:
         QVERIFY(!labelWith<QLabel>(window, notice));
     }
 
+    void unsavedChoiceIsShownWhateverTheUserDoes()
+    {
+        NightApp app(m_dir, "d10.ini");
+        app.daemon.change = "OK saved=0";
+        QVERIFY(app.start());
+        app.controller.apply(app.night);
+        const char *notice = "“Night” is active, but the driver could not save it";
+        QTRY_VERIFY(app.shows(notice));
+
+        app.list()->setCurrentRow(1);
+        app.store.create(QStringLiteral("Another"), defaultFanCurves());
+        app.drafts.edit(app.day, louderCurves());
+        QVERIFY(app.shows(notice));
+
+        // Beside whatever else there is to say
+        app.daemon.change = "ERR cooler not connected";
+        app.controller.apply(app.day);
+        QTRY_VERIFY(app.shows("Could not apply “Day”"));
+        QVERIFY(app.shows(notice));
+        grab(app.window, "unsaved-and-failed");
+        app.list()->setCurrentRow(2);
+        QVERIFY(!app.shows("Could not apply “Day”"));
+        QVERIFY(app.shows(notice));
+
+        app.daemon.restart();
+        QVERIFY(app.poll());
+        QVERIFY(!app.shows(notice));
+    }
+
+    void savedButNotRunningIsShownUntilTheCoolerIsBack()
+    {
+        NightApp app(m_dir, "d11.ini");
+        app.daemon.speeds = " aio=0";
+        QVERIFY(app.start());
+        app.drafts.edit(app.night, louderCurves());
+        app.click(app.button("Save"));
+        const char *notice = "“Night” is saved but not running yet: The cooler is not connected";
+        QVERIFY(app.shows(notice));
+        app.list()->setCurrentRow(1);
+        app.drafts.edit(app.day, louderCurves());
+        QVERIFY(app.poll());
+        QVERIFY(app.shows(notice));
+
+        app.daemon.speeds = " aio=1";
+        QVERIFY(app.poll());
+        QVERIFY(!app.shows(notice));
+        QVERIFY(app.shows("differ from the ones saved"));
+        QVERIFY(app.button("Apply saved version")->isEnabled());
+    }
+
+    void nothingCanBeDeletedUntilTheDriverSaysWhatIsActive()
+    {
+        App app(m_dir, "d12.ini");
+        const QString id = app.store.create(QStringLiteral("Night"), defaultFanCurves());
+        app.window.show();
+        app.window.findChild<QListWidget *>()->setCurrentRow(7);
+        QAction *remove = nullptr;
+        for (QAction *action : app.window.findChildren<QAction *>()) {
+            if (action->text().startsWith(QStringLiteral("Delete")))
+                remove = action;
+        }
+        QVERIFY(remove && !remove->isEnabled());
+        QCOMPARE(
+            remove->text(), QStringLiteral("Delete (the driver must first say what is active)"));
+        QVERIFY(app.start());
+        QTRY_VERIFY(remove->isEnabled());
+    }
+
     void withCurveSupportEditorIsShown()
     {
         Daemon daemon(sock(), kCapsCurves);

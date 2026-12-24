@@ -74,11 +74,14 @@ void ProfileController::startApplying(const Profile &profile, bool justSaved)
 {
     const QString reason = cannotApplyReason(profile);
     if (!reason.isEmpty()) {
+        noteFailure(profile, reason, justSaved);
         emit applyFailed(profile.name, reason, justSaved,
             m_driver->isConnected() ? FailureCause::Other : FailureCause::DriverLost);
+        publish();
         return;
     }
 
+    m_failed.reset();
     m_applyingId = profile.id;
     publish();
 
@@ -99,13 +102,17 @@ void ProfileController::finishApplying(
         if (profile.isCustom())
             m_running = StoredProfile { profile.id, *profile.curves };
         m_known = running();
-        if (!result.saved)
+        m_unsaved.reset();
+        if (!result.saved) {
+            m_unsaved = running();
             emit notSavedByDriver(profile.name);
+        }
     }
     else {
         // Without an answer, it may have been carried out all the same
         if (result.cause == FailureCause::DriverLost)
             m_known.reset();
+        noteFailure(profile, result.error, justSaved);
         emit applyFailed(profile.name, result.error, justSaved, result.cause);
     }
 
@@ -133,7 +140,67 @@ QString ProfileController::activeId() const
 bool ProfileController::canDelete(const QString &id) const
 {
     const std::optional<Profile> profile = m_store->profile(id);
-    return profile && profile->isCustom() && id != lastActiveId() && id != m_applyingId;
+    return profile && profile->isCustom() && isActiveKnown() && id != lastActiveId()
+        && id != m_applyingId;
+}
+
+bool ProfileController::isActiveKnown() const
+{
+    return m_driver->status() || m_driver->health().health == Health::NotInstalled;
+}
+
+QString ProfileController::unsavedByDriver() const
+{
+    return m_unsaved ? nameOf(m_unsaved->id) : QString();
+}
+
+std::optional<ProfileController::Failure> ProfileController::failure() const
+{
+    if (!m_failed)
+        return std::nullopt;
+    return Failure { nameOf(m_failed->id), m_failed->reason, m_failed->justSaved };
+}
+
+void ProfileController::dismissFailure()
+{
+    if (m_failed && m_failed->justSaved && m_failed->id == lastActiveId())
+        return;
+    m_failed.reset();
+    publish();
+}
+
+void ProfileController::noteFailure(const Profile &profile, const QString &reason, bool justSaved)
+{
+    m_failed = Attempt { profile.id, reason, justSaved, profile.id == lastActiveId() };
+}
+
+/// The one place that decides how long it is worth telling what came of a change: for as long
+/// as it is true, whatever the user does meanwhile. Only dismissFailure() ends more.
+void ProfileController::endWhatIsOver()
+{
+    if (m_unsaved && *m_unsaved != running())
+        m_unsaved.reset();
+
+    if (!m_failed)
+        return;
+    const std::optional<Profile> profile = m_store->profile(m_failed->id);
+    const bool blocked = profile && !cannotApplyReason(*profile).isEmpty();
+    if (!profile || isOver(*m_failed, blocked))
+        m_failed.reset();
+    else
+        m_failed->blocked = blocked;
+}
+
+bool ProfileController::isOver(const Attempt &failed, bool blocked) const
+{
+    // A write that failed in passing never shows as blocked, so that failure stays
+    if (failed.blocked && !blocked)
+        return true;
+    if (failed.id != activeId())
+        return false;
+    // It can run after all: without an answer, nobody knew, and others can apply it too
+    return failed.justSaved ? m_running && m_running->id == failed.id && !curvesDiffer()
+                            : !failed.wasActive;
 }
 
 QString ProfileController::activeName() const
@@ -262,8 +329,9 @@ void ProfileController::compareCurves()
 
 void ProfileController::publish()
 {
+    endWhatIsOver();
     State state { m_applyingId, activeId(), activeName(), isActiveUnknown(), canAddActive(),
-        curvesDiffer(), lastActiveId() };
+        curvesDiffer(), lastActiveId(), isActiveKnown(), unsavedByDriver(), failure() };
     if (state == m_published)
         return;
     m_published = std::move(state);

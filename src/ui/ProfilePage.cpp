@@ -245,7 +245,10 @@ void ProfilePage::refreshActions()
     }
     // In the text, as a disabled entry can't be reached for a tooltip by keyboard
     const bool canDelete = m_controller->canDelete(m_id);
-    m_delete->setText(canDelete ? tr("Delete…") : tr("Delete (apply another profile first)"));
+    m_delete->setText(canDelete ? tr("Delete…")
+            : m_controller->isActiveKnown()
+            ? tr("Delete (apply another profile first)")
+            : tr("Delete (the driver must first say what is active)"));
     m_delete->setEnabled(canDelete);
 }
 

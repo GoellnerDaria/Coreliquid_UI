@@ -46,8 +46,13 @@ public:
     /// Empty while the daemon isn't reachable, or if it gives a custom profile no usable ID.
     QString activeId() const;
 
-    /// A custom profile that isn't active, nor was when the driver was last heard of.
+    /// A custom profile that isn't active, nor was when the driver was last heard of. None
+    /// while isActiveKnown() is false.
     bool canDelete(const QString &id) const;
+
+    /// The driver has said what is active, or there is none that could run anything. One that
+    /// is only stopped may come back with any profile.
+    bool isActiveKnown() const;
 
     /// Empty if it isn't in the library.
     QString nameOf(const QString &id) const;
@@ -65,6 +70,27 @@ public:
 
     /// The daemon runs the active profile with other curves than the saved ones.
     bool curvesDiffer() const;
+
+    /// The active profile, if the driver will forget it when it restarts. Empty otherwise: once a
+    /// later change is saved, the driver has restarted, or something else has become active.
+    QString unsavedByDriver() const;
+
+    struct Failure {
+        QString profileName;
+        QString reason;
+        bool justSaved = false; ///< A draft was saved for this, and only running it didn't work
+
+        bool operator==(const Failure &) const = default;
+    };
+
+    /// What came of the last attempt to apply something, if it failed. It ends with the next
+    /// attempt, once the profile runs after all, and with its reason: when the cooler or the
+    /// driver is back, for instance.
+    std::optional<Failure> failure() const;
+
+    /// The user has gone on to something else, which ends a failure that left nothing wrong.
+    /// It stays if the active profile was saved and still runs with its old curves.
+    void dismissFailure();
 
 signals:
     /// Anything above has changed.
@@ -87,6 +113,9 @@ private:
         bool canAdd = false;
         bool differ = false;
         QString lastActiveId;
+        bool activeKnown = false;
+        QString unsaved;
+        std::optional<Failure> failure;
 
         bool operator==(const State &) const = default;
     };
@@ -100,6 +129,14 @@ private:
         bool operator==(const Running &) const = default;
     };
 
+    struct Attempt {
+        QString id;
+        QString reason;
+        bool justSaved = false;
+        bool wasActive = false;
+        bool blocked = false; ///< Something that can end has been in the way since
+    };
+
     void startApplying(const Profile &profile, bool justSaved);
     void finishApplying(const Profile &profile, bool justSaved, const DriverState::ChangeResult &);
     /// Also while the driver can't be reached.
@@ -107,6 +144,9 @@ private:
     void onHealthChanged();
     void onStatus();
     void compareCurves();
+    void noteFailure(const Profile &profile, const QString &reason, bool justSaved);
+    void endWhatIsOver();
+    bool isOver(const Attempt &failed, bool blocked) const;
     Running running() const { return { m_driver->daemonPid(), lastActiveId() }; }
     void publish();
     QString unusedName() const;
@@ -120,6 +160,8 @@ private:
     QStringList m_savedMeanwhile; ///< Saved while something was being applied
     std::optional<StoredProfile> m_running; ///< As last read. Empty if that isn't known.
     std::optional<Running> m_known; ///< What m_running was last brought up to date for
+    std::optional<Running> m_unsaved; ///< What the driver will forget
+    std::optional<Attempt> m_failed;
     State m_published;
     bool m_reading = false;
     bool m_adding = false;

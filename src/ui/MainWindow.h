@@ -41,10 +41,13 @@ protected:
 
 private:
     void updateWatched();
+    /// The user does something else, so what came of the last thing is old news.
+    void moveOn();
     void followOutcomes(DriverState *driver, ServiceControl *service, ProfileStore *store,
         ProfileDrafts *drafts, ProfileController *controller);
 
     DriverState *m_driver;
+    ProfileController *m_controller;
     ProblemArea *m_problems;
     SettingsButton *m_settings;
     ProfilePage *m_page;

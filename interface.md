@@ -829,6 +829,9 @@ To exercise the error paths: kill the mock (→ `ENOENT`), `chmod 000` the socke
 - [ ] Three `pump=0` in a row, from different cycles, shown as urgent and above all else.
 - [ ] Fewer polls while nobody can see the readings, and one at once when that changes.
 - [ ] `OK saved=0` shown as a warning: the change is active but will be lost on a restart.
+      It stays until a later change is saved, the daemon has restarted, or something else is
+      active.
+- [ ] A custom profile can't be deleted while it is active, nor any before the first `STATUS`.
 - [ ] Requests serialized through one queue; never concurrent connections.
 - [ ] Socket path configurable, for the mock and for non-standard installs.
 - [ ] Curve pictures from `pictures/` as tooltips or a detail panel.

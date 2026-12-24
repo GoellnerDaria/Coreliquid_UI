@@ -1150,7 +1150,6 @@ private slots:
         daemon->caps = kCapsCurves;
         App app(sock(), ini());
         const QString id = app.store.create(QStringLiteral("Night"), defaultFanCurves());
-        QVERIFY(app.controller.canDelete(id));
         QVERIFY(!app.controller.canDelete(builtinProfileId(Mode::Smart)));
         daemon->runProfile(id, defaultFanCurves());
         app.state.start();
@@ -1168,6 +1167,192 @@ private slots:
         app.state.pollNow();
         QTRY_VERIFY_WITH_TIMEOUT(!app.state.isConnected(), 3000);
         QVERIFY(!app.controller.canDelete(id));
+    }
+
+    void nothingIsDeletedBeforeTheActiveProfileIsKnown()
+    {
+        App app(sock() + QStringLiteral(".gone"), ini());
+        const QString id = app.store.create(QStringLiteral("Night"), defaultFanCurves());
+        QVERIFY(!app.controller.canDelete(id));
+        app.state.start();
+        QTRY_COMPARE_WITH_TIMEOUT(app.state.health().health, Health::NotRunning, 3000);
+        QVERIFY(!app.controller.canDelete(id)); // It may start with this one
+
+        app.state.setUnitState(UnitState::NotInstalled);
+        QVERIFY(app.controller.canDelete(id)); // There is nothing that could be running it
+        app.state.setUnitState(UnitState::Inactive);
+        QVERIFY(!app.controller.canDelete(id));
+    }
+
+    void choiceTheDriverWillForgetIsKnownForAsLongAsThatIsTrue_data()
+    {
+        QTest::addColumn<QString>("end");
+        for (const char *end : { "saved later", "restarted", "changed elsewhere" })
+            QTest::newRow(end) << QString::fromLatin1(end);
+    }
+
+    void choiceTheDriverWillForgetIsKnownForAsLongAsThatIsTrue()
+    {
+        QFETCH(QString, end);
+        FakeDaemon daemon(sock());
+        daemon.caps = kCapsCurves;
+        QString refusal;
+        daemon.handler = [&](const QString &command) {
+            if (!command.startsWith(QLatin1String("PROFILE ")))
+                return QString();
+            if (refusal.isEmpty())
+                daemon.runProfile(command.section(QLatin1Char(' '), 1, 1), defaultFanCurves());
+            return refusal.isEmpty() ? QStringLiteral("OK saved=0") : refusal;
+        };
+        App app(sock(), ini(), 200ms);
+        const QString id = app.store.create(QStringLiteral("Night"), defaultFanCurves());
+        app.state.start();
+        QVERIFY(poll(app));
+        QCOMPARE(app.controller.unsavedByDriver(), QString());
+        app.controller.apply(id);
+        QTRY_COMPARE_WITH_TIMEOUT(app.controller.unsavedByDriver(), QStringLiteral("Night"), 3000);
+
+        // None of this changes it
+        app.store.rename(id, QStringLiteral("Late"));
+        const QString other = app.store.create(QStringLiteral("Day"), defaultFanCurves());
+        app.controller.dismissFailure();
+        refusal = QStringLiteral("ERR cooler not connected");
+        app.controller.apply(other);
+        QTRY_VERIFY_WITH_TIMEOUT(app.controller.failure(), 3000);
+        QVERIFY(poll(app));
+        daemon.silent = true;
+        app.state.pollNow();
+        QTRY_VERIFY_WITH_TIMEOUT(!app.state.isConnected(), 6000);
+        daemon.silent = false;
+        QVERIFY(poll(app)); // Still the same process
+        QCOMPARE(app.controller.unsavedByDriver(), QStringLiteral("Late"));
+
+        daemon.handler = nullptr;
+        if (end == QLatin1String("saved later"))
+            app.controller.apply(id);
+        else if (end == QLatin1String("restarted"))
+            daemon.restart();
+        else
+            daemon.mode = 1;
+        app.state.pollNow();
+        QTRY_COMPARE_WITH_TIMEOUT(app.controller.unsavedByDriver(), QString(), 3000);
+    }
+
+    void failureEndsWithItsReason_data()
+    {
+        QTest::addColumn<bool>("active");
+        QTest::addColumn<bool>("known");
+        QTest::newRow("active, known before") << true << true;
+        QTest::newRow("active, found out by trying") << true << false;
+        QTest::newRow("another one, known before") << false << true;
+        QTest::newRow("another one, found out by trying") << false << false;
+    }
+
+    void failureEndsWithItsReason()
+    {
+        QFETCH(bool, active);
+        QFETCH(bool, known);
+        FakeDaemon daemon(sock());
+        daemon.caps = kCapsCurves;
+        App app(sock(), ini());
+        const QString id = app.store.create(QStringLiteral("Night"), defaultFanCurves());
+        if (active)
+            daemon.runProfile(id, defaultFanCurves());
+        bool gone = false;
+        daemon.handler = [&](const QString &command) {
+            if (command == QLatin1String("STATUS") && gone)
+                return (active ? QStringLiteral("OK mode=3 temp=50 aio=0 profile=") + id
+                               : QStringLiteral("OK mode=5 temp=50 aio=0"));
+            return gone && command.startsWith(QLatin1String("PROFILE "))
+                ? QStringLiteral("ERR cooler not connected")
+                : QString();
+        };
+        app.state.start();
+        QVERIFY(poll(app));
+
+        gone = true;
+        if (known)
+            QVERIFY(poll(app));
+        if (active) {
+            app.drafts.edit(id, louderCurves());
+            QVERIFY(app.controller.save(id));
+        }
+        else {
+            app.controller.apply(id);
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(app.controller.failure(), 3000);
+        QCOMPARE(app.controller.failure()->profileName, QStringLiteral("Night"));
+        QCOMPARE(app.controller.failure()->justSaved, active);
+        QVERIFY(app.controller.failure()->reason.contains(QLatin1String("cooler")));
+        for (int i = 0; i < 3; ++i)
+            QVERIFY(poll(app));
+        QVERIFY(app.controller.failure());
+
+        // What is left then is that other curves run than the saved ones
+        QSignalSpy changed(&app.controller, &ProfileController::stateChanged);
+        gone = false;
+        QVERIFY(poll(app));
+        QTRY_VERIFY_WITH_TIMEOUT(!app.controller.failure(), 3000);
+        QVERIFY(changed.size() > 0);
+        QCOMPARE(app.controller.curvesDiffer(), active);
+    }
+
+    void failureOutlivesOtherActionsOnlyWhileTheActiveProfileIsAffected()
+    {
+        FakeDaemon daemon(sock());
+        daemon.caps = kCapsCurves;
+        daemon.handler = [](const QString &command) {
+            // A passing fault: STATUS never says aio=0
+            return command.startsWith(QLatin1String("PROFILE "))
+                ? QStringLiteral("ERR cooler not connected")
+                : QString();
+        };
+        App app(sock(), ini());
+        const QString night = app.store.create(QStringLiteral("Night"), defaultFanCurves());
+        const QString day = app.store.create(QStringLiteral("Day"), defaultFanCurves());
+        daemon.runProfile(night, defaultFanCurves());
+        app.state.start();
+        QVERIFY(poll(app));
+
+        app.controller.apply(day);
+        QTRY_VERIFY_WITH_TIMEOUT(app.controller.failure(), 3000);
+        QVERIFY(poll(app));
+        QVERIFY(app.controller.failure()); // Nobody would have seen it
+        app.controller.dismissFailure();
+        QVERIFY(!app.controller.failure());
+
+        app.drafts.edit(night, louderCurves());
+        QVERIFY(app.controller.save(night));
+        QTRY_VERIFY_WITH_TIMEOUT(app.controller.failure(), 3000);
+        QVERIFY(poll(app));
+        app.controller.dismissFailure();
+        QVERIFY(app.controller.failure());
+
+        // Until the saved curves run, however that came about
+        daemon.runProfile(night, louderCurves());
+        daemon.restart();
+        app.state.pollNow();
+        QTRY_VERIFY_WITH_TIMEOUT(!app.controller.failure(), 3000);
+    }
+
+    void unansweredApplyThatWorkedIsNoFailure()
+    {
+        FakeDaemon daemon(sock());
+        daemon.caps = kCapsCurves;
+        App app(sock(), ini(), 200ms);
+        const QString id = app.store.create(QStringLiteral("Night"), defaultFanCurves());
+        app.state.start();
+        QVERIFY(poll(app));
+        connect(&app.controller, &ProfileController::applyFailed, this, [&] {
+            daemon.runProfile(id, defaultFanCurves());
+            daemon.silent = false;
+        });
+        QSignalSpy failed(&app.controller, &ProfileController::applyFailed);
+        daemon.silent = true;
+        app.controller.apply(id);
+        QVERIFY(failed.wait(3000));
+        QTRY_COMPARE_WITH_TIMEOUT(app.controller.activeId(), id, 3000);
+        QVERIFY(!app.controller.failure());
     }
 };
 

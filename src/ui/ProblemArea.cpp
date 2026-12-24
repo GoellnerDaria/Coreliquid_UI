@@ -15,14 +15,18 @@ ProblemArea::ProblemArea(
     , m_driver(driver)
     , m_problems(problems)
     , m_banner(new ErrorBanner(this))
+    , m_unsaved(new ErrorBanner(this))
+    , m_failure(new ErrorBanner(this))
     , m_notice(new ErrorBanner(this))
     , m_layout(new QVBoxLayout(this))
 {
     m_layout->setContentsMargins(0, 0, 0, 0);
     m_layout->setSpacing(8);
     m_layout->addWidget(m_banner);
-    m_layout->addWidget(m_notice);
-    m_notice->hide();
+    for (ErrorBanner *banner : { m_unsaved, m_failure, m_notice }) {
+        m_layout->addWidget(banner);
+        banner->hide();
+    }
 
     connect(driver, &DriverState::healthChanged, this, &ProblemArea::refreshDriver);
     connect(problems, &ProblemMonitor::changed, this, &ProblemArea::refreshProblems);
@@ -51,23 +55,35 @@ void ProblemArea::refreshProblems()
         auto *banner = new ErrorBanner(this);
         banner->showProblem(problem);
         const bool urgent = describeProblem(problem).severity == Severity::Urgent;
-        m_layout->insertWidget(m_layout->indexOf(urgent ? m_banner : m_notice), banner);
+        m_layout->insertWidget(m_layout->indexOf(urgent ? m_banner : m_unsaved), banner);
         m_problemBanners << banner;
     }
     updateVisibility();
 }
 
+void ProblemArea::showProfileProblems(const QString &unsaved, const QString &failure)
+{
+    showText(m_unsaved, unsaved);
+    showText(m_failure, failure);
+}
+
 void ProblemArea::showNotice(const QString &text)
 {
-    m_notice->showWarning(text);
-    m_notice->setVisible(!text.isEmpty());
+    showText(m_notice, text);
+}
+
+void ProblemArea::showText(ErrorBanner *banner, const QString &text)
+{
+    banner->showWarning(text);
+    banner->setVisible(!text.isEmpty());
     updateVisibility();
 }
 
 void ProblemArea::updateVisibility()
 {
     // An empty area would still take its share of the spacing around it
-    setVisible(!m_banner->isHidden() || !m_problemBanners.isEmpty() || !m_notice->isHidden());
+    setVisible(!m_banner->isHidden() || !m_problemBanners.isEmpty() || !m_unsaved->isHidden()
+        || !m_failure->isHidden() || !m_notice->isHidden());
 }
 
 } // namespace coreliquid

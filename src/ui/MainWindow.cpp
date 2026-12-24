@@ -67,6 +67,7 @@ MainWindow::MainWindow(DriverState *driver, ServiceControl *service, ProfileStor
     ProfileDrafts *drafts, ProfileController *controller, ProblemMonitor *problems, QWidget *parent)
     : QMainWindow(parent)
     , m_driver(driver)
+    , m_controller(controller)
 {
     setWindowTitle(tr("CoreLiquid"));
 
@@ -103,7 +104,7 @@ MainWindow::MainWindow(DriverState *driver, ServiceControl *service, ProfileStor
     // The first click has already brought the profile up, so this applies what is shown
     connect(list, &ProfileList::applyRequested, controller, &ProfileController::saveAndApply);
     connect(list, &ProfileList::selectionChanged, m_page, &ProfilePage::setProfile);
-    connect(list, &ProfileList::selectionChanged, this, [this] { m_problems->showNotice({ }); });
+    connect(list, &ProfileList::selectionChanged, this, &MainWindow::moveOn);
     m_page->setProfile(list->selectedId());
 
     connect(actions, &ProfileActions::notDeleted, this, [this](const QString &name) {
@@ -112,7 +113,7 @@ MainWindow::MainWindow(DriverState *driver, ServiceControl *service, ProfileStor
                 .arg(quotedName(name)));
     });
     connect(activeNote, &ActiveNote::addRequested, this, [this, controller] {
-        m_problems->showNotice({ });
+        moveOn();
         controller->addActive();
     });
     connect(controller, &ProfileController::activeAdded, list, &ProfileList::select);
@@ -126,36 +127,49 @@ MainWindow::MainWindow(DriverState *driver, ServiceControl *service, ProfileStor
 void MainWindow::followOutcomes(DriverState *driver, ServiceControl *service, ProfileStore *store,
     ProfileDrafts *drafts, ProfileController *controller)
 {
-    // Whatever was said before is settled by a new edit, or by anything that could be saved
-    connect(drafts, &ProfileDrafts::changed, this, [this] { m_problems->showNotice({ }); });
-    connect(store, &ProfileStore::changed, this, [this] { m_problems->showNotice({ }); });
+    // Notices about what the user tried last give way to whatever they do next. The controller
+    // decides about those on applying a profile, as some of them stay true meanwhile.
+    connect(drafts, &ProfileDrafts::changed, this, &MainWindow::moveOn);
+    connect(store, &ProfileStore::changed, this, &MainWindow::moveOn);
     connect(store, &ProfileStore::writeFailed, this, [this](const QString &file) {
         m_problems->showNotice(tr("Your profiles could not be saved, so nothing was changed. Check "
                                   "that the disk is not full and that this file can be written: %1")
                 .arg(file));
     });
-    connect(controller, &ProfileController::applyFailed, this,
-        [this](const QString &name, const QString &reason, bool justSaved) {
-            m_problems->showNotice(applyFailedText(name, reason, justSaved));
-        });
-    connect(controller, &ProfileController::notSavedByDriver, this,
-        [this](const QString &name) { m_problems->showNotice(notSavedByDriverText(name)); });
+    const auto showProfileProblems = [this] {
+        const QString unsaved = m_controller->unsavedByDriver();
+        const auto failure = m_controller->failure();
+        m_problems->showProfileProblems(
+            unsaved.isEmpty() ? QString() : notSavedByDriverText(unsaved),
+            failure ? applyFailedText(failure->profileName, failure->reason, failure->justSaved)
+                    : QString());
+    };
+    connect(controller, &ProfileController::stateChanged, this, showProfileProblems);
+    showProfileProblems();
     connect(controller, &ProfileController::addFailed, this, [this](const QString &reason) {
         m_problems->showNotice(tr("Could not add the active profile: %1").arg(reason));
     });
-    // The tray can apply a profile too, and what is shown is about the last attempt
-    connect(controller, &ProfileController::stateChanged, this, [this, controller] {
-        if (controller->isApplying())
+    // The tray can apply a profile too, and only the last attempt at anything is shown
+    connect(
+        controller, &ProfileController::applyFailed, this, [this] { m_problems->showNotice({ }); });
+    connect(controller, &ProfileController::stateChanged, this, [this] {
+        if (m_controller->isApplying())
             m_problems->showNotice({ });
     });
 
-    connect(service, &ServiceControl::actionStarted, this, [this] { m_problems->showNotice({ }); });
+    connect(service, &ServiceControl::actionStarted, this, &MainWindow::moveOn);
     connect(service, &ServiceControl::actionFinished, this, [this, driver](const QString &error) {
         if (error.isEmpty())
             QTimer::singleShot(kPollAfterServiceActionMs, driver, &DriverState::pollNow);
         else
             m_problems->showNotice(tr("The service could not be changed: %1").arg(error));
     });
+}
+
+void MainWindow::moveOn()
+{
+    m_problems->showNotice({ });
+    m_controller->dismissFailure();
 }
 
 void MainWindow::showAndRaise()
