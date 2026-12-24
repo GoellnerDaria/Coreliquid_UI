@@ -1,6 +1,7 @@
 #include "ui/TrayController.h"
 
 #include "core/DriverState.h"
+#include "core/Problems.h"
 #include "core/ProfileController.h"
 #include "core/ProfileStore.h"
 
@@ -11,12 +12,13 @@
 
 namespace coreliquid {
 
-TrayController::TrayController(
-    DriverState *driver, ProfileStore *store, ProfileController *controller, QObject *parent)
+TrayController::TrayController(DriverState *driver, ProfileStore *store,
+    ProfileController *controller, ProblemMonitor *problems, QObject *parent)
     : QObject(parent)
     , m_driver(driver)
     , m_store(store)
     , m_controller(controller)
+    , m_problems(problems)
 {
     m_icon.setIcon(QGuiApplication::windowIcon());
     m_icon.setContextMenu(&m_menu);
@@ -36,13 +38,26 @@ TrayController::TrayController(
     });
     connect(controller, &ProfileController::applyFailed, this,
         [this](const QString &name, const QString &reason) {
-            m_icon.showMessage(
-                tr("Could not apply “%1”").arg(name), reason, QSystemTrayIcon::Warning);
+            notify(tr("Could not apply “%1”").arg(name), reason);
         });
+    connect(problems, &ProblemMonitor::changed, this, [this] {
+        refreshToolTip();
+        rebuildMenu();
+    });
+    connect(problems, &ProblemMonitor::occurred, this, [this](Problem problem) {
+        const ProblemReport report = describeProblem(problem);
+        notify(report.title, report.message);
+    });
 
     rebuildMenu();
     refreshToolTip();
     m_icon.show();
+}
+
+void TrayController::notify(const QString &title, const QString &message)
+{
+    m_icon.showMessage(title, message, QSystemTrayIcon::Warning);
+    emit notified(title);
 }
 
 void TrayController::rebuildMenu()
@@ -74,6 +89,11 @@ void TrayController::refreshToolTip()
         m_icon.setToolTip(m_driver->health().title);
         return;
     }
+    if (!m_problems->current().isEmpty()) {
+        m_icon.setToolTip(
+            tr("CoreLiquid: %1").arg(describeProblem(m_problems->current().first()).title));
+        return;
+    }
     const QString name = m_controller->activeName();
     m_icon.setToolTip(status->temperature
             ? tr("CoreLiquid: %1 °C, %2").arg(*status->temperature).arg(name)
@@ -90,7 +110,7 @@ void TrayController::onHealthChanged()
     const bool isProblem = report.health != Health::Healthy && report.health != Health::Connecting
         && report.health != Health::DriverOutdated;
     if (isProblem && report.health != m_notifiedHealth)
-        m_icon.showMessage(report.title, report.message, QSystemTrayIcon::Warning);
+        notify(report.title, report.message);
     m_notifiedHealth = report.health;
 }
 

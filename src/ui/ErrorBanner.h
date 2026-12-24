@@ -1,8 +1,9 @@
 #pragma once
 
-// What went wrong with the driver and how to fix it, shown inside the window.
+// One thing that is wrong and how to fix it, shown inside the window.
 
 #include "core/Diagnostics.h"
+#include "core/Problems.h"
 
 #include <QFrame>
 
@@ -19,6 +20,7 @@ public:
     explicit ErrorBanner(QWidget *parent = nullptr);
 
     void showReport(const HealthReport &report);
+    void showProblem(Problem problem);
     void setBusy(bool busy);
 
 signals:

@@ -1,7 +1,7 @@
 #pragma once
 
 // The tray icon: current temperature at a glance, quick profile switching, and
-// a notification when the driver goes away while the window is hidden.
+// a notification when the driver goes away or something is wrong with the cooler.
 
 #include "core/Diagnostics.h"
 
@@ -12,6 +12,7 @@
 namespace coreliquid {
 
 class DriverState;
+class ProblemMonitor;
 class ProfileController;
 class ProfileStore;
 
@@ -20,14 +21,17 @@ class TrayController : public QObject {
 
 public:
     TrayController(DriverState *driver, ProfileStore *store, ProfileController *controller,
-        QObject *parent = nullptr);
+        ProblemMonitor *problems, QObject *parent = nullptr);
 
     const QMenu *menu() const { return &m_menu; }
 
 signals:
     void showWindowRequested();
+    /// A desktop notification was sent.
+    void notified(const QString &title);
 
 private:
+    void notify(const QString &title, const QString &message);
     void rebuildMenu();
     void refreshToolTip();
     void onHealthChanged();
@@ -35,6 +39,7 @@ private:
     DriverState *m_driver;
     ProfileStore *m_store;
     ProfileController *m_controller;
+    ProblemMonitor *m_problems;
     QSystemTrayIcon m_icon;
     QMenu m_menu;
     Health m_notifiedHealth = Health::Connecting;

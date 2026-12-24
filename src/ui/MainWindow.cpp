@@ -2,6 +2,7 @@
 
 #include "core/Autostart.h"
 #include "core/DriverState.h"
+#include "core/Problems.h"
 #include "core/ProfileController.h"
 #include "core/ProfileStore.h"
 #include "core/ServiceControl.h"
@@ -54,12 +55,13 @@ namespace {
 } // namespace
 
 MainWindow::MainWindow(DriverState *driver, ServiceControl *service, ProfileStore *store,
-    ProfileController *controller, QWidget *parent)
+    ProfileController *controller, ProblemMonitor *problems, QWidget *parent)
     : QMainWindow(parent)
     , m_driver(driver)
     , m_service(service)
     , m_store(store)
     , m_controller(controller)
+    , m_problems(problems)
 {
     setWindowTitle(tr("CoreLiquid"));
     buildUi();
@@ -69,6 +71,7 @@ MainWindow::MainWindow(DriverState *driver, ServiceControl *service, ProfileStor
     connect(driver, &DriverState::healthChanged, this, &MainWindow::refreshAll);
     connect(store, &ProfileStore::changed, this, &MainWindow::refreshAll);
     connect(controller, &ProfileController::stateChanged, this, &MainWindow::refreshAll);
+    connect(problems, &ProblemMonitor::changed, this, &MainWindow::refreshProblems);
     connect(controller, &ProfileController::applyFailed, this,
         [this](const QString &name, const QString &reason) {
             showNotice(tr("Could not apply “%1”: %2").arg(name, reason));
@@ -103,12 +106,14 @@ MainWindow::MainWindow(DriverState *driver, ServiceControl *service, ProfileStor
             showNotice(tr("The service could not be changed: %1").arg(error));
     });
 
+    refreshProblems();
     refreshAll();
 }
 
 void MainWindow::buildUi()
 {
     m_banner = new ErrorBanner(this);
+    m_problemLayout = new QVBoxLayout;
 
     m_temperature = new QLabel(this);
     QFont big = m_temperature->font();
@@ -233,6 +238,7 @@ void MainWindow::buildUi()
     auto *central = new QWidget(this);
     auto *root = new QVBoxLayout(central);
     root->addWidget(m_banner);
+    root->addLayout(m_problemLayout);
     root->addLayout(header);
     root->addLayout(activeRow);
     root->addWidget(m_notice);
@@ -268,6 +274,18 @@ void MainWindow::refreshAll()
     refreshReadings();
     refreshList();
     refreshSelection();
+}
+
+void MainWindow::refreshProblems()
+{
+    qDeleteAll(m_problemBanners);
+    m_problemBanners.clear();
+    for (Problem problem : m_problems->current()) {
+        auto *banner = new ErrorBanner(this);
+        banner->showProblem(problem);
+        m_problemLayout->addWidget(banner);
+        m_problemBanners << banner;
+    }
 }
 
 void MainWindow::refreshReadings()
@@ -322,7 +340,8 @@ void MainWindow::refreshActive()
     m_addActive->setVisible(unknown);
     m_addActive->setEnabled(m_controller->canAddActive());
     m_applySaved->setVisible(differ);
-    m_applySaved->setEnabled(!m_controller->isApplying());
+    const std::optional<Profile> saved = m_store->profile(m_controller->activeId());
+    m_applySaved->setEnabled(saved && m_controller->cannotApplyReason(*saved).isEmpty());
 }
 
 void MainWindow::refreshList()

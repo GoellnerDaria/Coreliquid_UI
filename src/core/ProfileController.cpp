@@ -20,6 +20,8 @@ QString ProfileController::cannotApplyReason(const Profile &profile) const
         return tr("The driver is not reachable.");
     if (m_driver->isOutdated())
         return tr("Please update the driver to switch profiles.");
+    if (m_driver->status() && !m_driver->status()->coolerConnected)
+        return tr("The cooler is not connected.");
     if (isApplying())
         return tr("Another profile is being applied.");
     if (profile.isCustom() && !m_driver->caps().curves)

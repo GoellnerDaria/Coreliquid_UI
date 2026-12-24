@@ -3,6 +3,7 @@
 
 #include "core/DriverClient.h"
 #include "core/DriverState.h"
+#include "core/Problems.h"
 #include "core/ProfileController.h"
 #include "core/ProfileStore.h"
 #include "core/ServiceControl.h"
@@ -179,7 +180,8 @@ private slots:
         ServiceControl service;
         ProfileStore store(m_dir.filePath(QStringLiteral("a.ini")));
         ProfileController controller(&state, &store);
-        MainWindow window(&state, &service, &store, &controller);
+        ProblemMonitor problems(&state);
+        MainWindow window(&state, &service, &store, &controller, &problems);
         window.show();
         QSignalSpy failed(&state, &DriverState::pollFailed);
         state.start();
@@ -200,7 +202,8 @@ private slots:
         ServiceControl service;
         ProfileStore store(m_dir.filePath(QStringLiteral("b.ini")));
         ProfileController controller(&state, &store);
-        MainWindow window(&state, &service, &store, &controller);
+        ProblemMonitor problems(&state);
+        MainWindow window(&state, &service, &store, &controller, &problems);
         window.show();
         state.start();
         QTRY_VERIFY_WITH_TIMEOUT(state.isConnected(), 3000);
@@ -222,7 +225,8 @@ private slots:
         ServiceControl service;
         ProfileStore store(m_dir.filePath(QStringLiteral("d.ini")));
         ProfileController controller(&state, &store);
-        MainWindow window(&state, &service, &store, &controller);
+        ProblemMonitor problems(&state);
+        MainWindow window(&state, &service, &store, &controller, &problems);
         window.show();
         state.start();
         QTRY_VERIFY_WITH_TIMEOUT(state.isConnected(), 3000);
@@ -250,7 +254,8 @@ private slots:
         const QString id = store.create(QStringLiteral("Night"), defaultFanCurves());
         daemon.active = "mode=3 profile=" + id.toLatin1();
         ProfileController controller(&state, &store);
-        MainWindow window(&state, &service, &store, &controller);
+        ProblemMonitor problems(&state);
+        MainWindow window(&state, &service, &store, &controller, &problems);
         window.show();
         state.start();
         QTRY_VERIFY_WITH_TIMEOUT(state.isConnected(), 3000);
@@ -272,8 +277,9 @@ private slots:
         ServiceControl service;
         ProfileStore store(m_dir.filePath(QStringLiteral("e.ini")));
         ProfileController controller(&state, &store);
-        MainWindow window(&state, &service, &store, &controller);
-        TrayController tray(&state, &store, &controller);
+        ProblemMonitor problems(&state);
+        MainWindow window(&state, &service, &store, &controller, &problems);
+        TrayController tray(&state, &store, &controller, &problems);
         window.show();
         state.start();
         QTRY_VERIFY_WITH_TIMEOUT(state.isConnected(), 3000);
@@ -301,7 +307,8 @@ private slots:
         ServiceControl service;
         ProfileStore store(m_dir.filePath(QStringLiteral("f.ini")));
         ProfileController controller(&state, &store);
-        MainWindow window(&state, &service, &store, &controller);
+        ProblemMonitor problems(&state);
+        MainWindow window(&state, &service, &store, &controller, &problems);
         window.show();
         state.start();
         QTRY_VERIFY_WITH_TIMEOUT(state.isConnected(), 3000);
@@ -330,7 +337,8 @@ private slots:
         daemon.active = "mode=3 profile=" + id;
         daemon.stored = storedProfile(id, running);
         ProfileController controller(&state, &store);
-        MainWindow window(&state, &service, &store, &controller);
+        ProblemMonitor problems(&state);
+        MainWindow window(&state, &service, &store, &controller, &problems);
         window.show();
         state.start();
         auto *apply = labelWith<QPushButton>(window, QStringLiteral("Apply saved version"));
@@ -341,6 +349,53 @@ private slots:
         daemon.stored = storedProfile(id, defaultFanCurves());
         apply->click();
         QTRY_VERIFY_WITH_TIMEOUT(!apply->isVisible(), 3000);
+    }
+
+    void disconnectedCoolerIsShownWhileItLastsAndNotifiedOnce()
+    {
+        Daemon daemon(sock(), kCapsCurves);
+        DriverClient client(sock());
+        DriverState state(&client);
+        ServiceControl service;
+        ProfileStore store(m_dir.filePath(QStringLiteral("h.ini")));
+        ProfileController controller(&state, &store);
+        ProblemMonitor problems(&state);
+        MainWindow window(&state, &service, &store, &controller, &problems);
+        TrayController tray(&state, &store, &controller, &problems);
+        QSignalSpy notified(&tray, &TrayController::notified);
+        QSignalSpy polled(&state, &DriverState::statusChanged);
+        window.show();
+        state.start();
+        QTRY_VERIFY_WITH_TIMEOUT(state.isConnected(), 3000);
+        const auto poll = [&] {
+            const qsizetype before = polled.size();
+            state.pollNow();
+            QTRY_VERIFY_WITH_TIMEOUT(polled.size() > before, 3000);
+        };
+        const auto banner
+            = [&] { return labelWith<QLabel>(window, QStringLiteral("cooler is not connected")); };
+        auto *apply = labelWith<QPushButton>(window, QStringLiteral("Apply"));
+        QVERIFY(!banner());
+        QVERIFY(apply->isEnabled());
+
+        for (int occurrence = 1; occurrence <= 2; ++occurrence) {
+            daemon.active = "mode=5 aio=0";
+            poll();
+            poll();
+            QVERIFY(banner() && banner()->isVisible());
+            QCOMPARE(notified.size(), occurrence);
+            QVERIFY(!apply->isEnabled());
+            QVERIFY(apply->toolTip().contains(QStringLiteral("not connected")));
+            QVERIFY(!trayAction(tray, QStringLiteral("Silent"))->isEnabled());
+            grab(window, "cooler");
+
+            daemon.active = "mode=5 aio=1";
+            poll();
+            QVERIFY(!banner());
+            QVERIFY(apply->isEnabled());
+            QVERIFY(trayAction(tray, QStringLiteral("Silent"))->isEnabled());
+        }
+        QCOMPARE(notified.size(), 2);
     }
 };
 

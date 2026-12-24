@@ -10,6 +10,7 @@ coreliquid_add_test(curve coreliquid_core)
 coreliquid_add_test(diagnostics coreliquid_core)
 coreliquid_add_test(profilestore coreliquid_core)
 coreliquid_add_test(driver coreliquid_core)
+coreliquid_add_test(problems coreliquid_core)
 
 # The only test that needs widgets; the offscreen platform means no display.
 coreliquid_add_test(ui coreliquid_widgets)

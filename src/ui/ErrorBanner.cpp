@@ -66,6 +66,17 @@ void ErrorBanner::showReport(const HealthReport &report)
     setVisible(report.health != Health::Healthy && report.health != Health::Connecting);
 }
 
+void ErrorBanner::showProblem(Problem problem)
+{
+    const ProblemReport report = describeProblem(problem);
+    m_title->setText(report.title);
+    m_message->setText(report.message);
+    m_commandRow->hide();
+    m_start->hide();
+    m_restart->hide();
+    show();
+}
+
 void ErrorBanner::setBusy(bool busy)
 {
     m_start->setEnabled(!busy);

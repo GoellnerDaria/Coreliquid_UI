@@ -632,6 +632,32 @@ private slots:
         QVERIFY(!controller.isApplying());
     }
 
+    void nothingIsAppliedWhileTheCoolerIsDisconnected()
+    {
+        FakeDaemon daemon(sock());
+        daemon.caps = kCapsCurves;
+        daemon.handler = [](const QString &command) {
+            return command == QLatin1String("STATUS") ? QStringLiteral("OK mode=5 temp=50 aio=0")
+                                                      : QString();
+        };
+        App app(sock(), ini());
+        QSignalSpy failed(&app.controller, &ProfileController::applyFailed);
+        app.state.start();
+        QTRY_VERIFY_WITH_TIMEOUT(app.state.isConnected(), 3000);
+        QCOMPARE(app.controller.activeName(), QStringLiteral("Smart"));
+
+        app.controller.apply(builtinProfileId(Mode::Silent));
+        QCOMPARE(failed.size(), 1);
+        QVERIFY(failed.first().at(1).toString().contains(QLatin1String("cooler")));
+        QCOMPARE(daemon.writes(), QStringList());
+
+        daemon.handler = nullptr;
+        app.state.pollNow();
+        QTRY_VERIFY_WITH_TIMEOUT(app.state.status()->coolerConnected, 3000);
+        app.controller.apply(builtinProfileId(Mode::Silent));
+        QTRY_COMPARE_WITH_TIMEOUT(app.controller.activeId(), builtinProfileId(Mode::Silent), 3000);
+    }
+
     void unsavedChangeIsAppliedAndReported()
     {
         FakeDaemon daemon(sock());

@@ -160,7 +160,7 @@ Liveness check. Use it to tell "socket file exists but nothing is listening"
 
 ```
 → STATUS
-← OK mode=5 temp=42
+← OK mode=5 temp=42 aio=1
 ```
 
 - `mode` — the currently active cooling mode, `0`–`5` (see [§5](#5-cooling-modes)).
@@ -168,6 +168,9 @@ Liveness check. Use it to tell "socket file exists but nothing is listening"
   to the AIO. It is **`0` until the first sensor read completes**, so a UI that
   connects right after service start can legitimately see `temp=0`. Render that
   as "—", not as "0 °C".
+- `aio` — `1` while the cooler is connected and takes writes, otherwise `0`. See
+  [Cooler disconnected](#cooler-disconnected). Daemons that don't send it only ran
+  with a cooler, so treat a missing field as `1`.
 
 Parse permissively — match `mode=(\d+)` and `temp=(-?\d+)` rather than splitting
 on fixed positions, so added fields don't break your client.
@@ -175,21 +178,35 @@ on fixed positions, so added fields don't break your client.
 Once the AIO has answered a speed request, the answer also carries RPM readings:
 
 ```
-← OK mode=5 temp=42 pump=1694 fan1=1180 fan2=1176 fan3=1181 wbfan=589
+← OK mode=5 temp=42 aio=1 pump=1694 fan1=1180 fan2=1176 fan3=1181 wbfan=589
 ```
 
 While a custom profile is active, `mode` is `3` and `profile` carries its ID. The
 field is absent in every other mode:
 
 ```
-← OK mode=3 temp=42 profile=3f2b8c1e-9d4a-4f6b-8e7c-0123456789ab pump=1694 …
+← OK mode=3 temp=42 aio=1 profile=3f2b8c1e-9d4a-4f6b-8e7c-0123456789ab pump=1694 …
 ```
 
-The speed fields are left out entirely while no reading is available. `pump=0` is a
-real reading and means the pump is stopped.
+The speed fields are left out entirely while no reading is available, which includes
+the whole time the cooler is disconnected. `pump=0` is a real reading and means the
+pump is stopped.
 
 The value is refreshed every 2 seconds by the daemon's own loop. Polling faster
 gains you nothing; **1–2 s is the right UI cadence**.
+
+#### Cooler disconnected
+
+Any write that the cooler doesn't take, the temperature every 2 seconds included, sets
+`aio=0`. The daemon also starts without a cooler, with `aio=0`. It keeps reading the
+temperature and answering, and tries to open the cooler again: on the next cycle at
+first, then every 10 seconds. `aio` is `1` again only after the cooler has taken the
+active mode or profile, so one that is found but refuses writes stays at `0`.
+
+Until then `mode` and `profile` name what will run once the cooler is back. `MODE` and
+`PROFILE` are answered with `ERR cooler not connected`, change nothing and aren't made
+up for later. A failed write can be a passing fault. After it `aio` may be `1` again on
+the next poll, even though the request that hit it was refused.
 
 ### `MODE <n>`
 
@@ -224,7 +241,7 @@ order. The answer says how far that got:
 | --- | --- |
 | `OK` | active, and kept across restarts and reboots |
 | `OK saved=0` | active, but it couldn't be saved, so a restart brings back the previous choice. Sending the request again retries. |
-| `ERR cooler not connected` | the cooler didn't take it. The previous mode or profile stays active and saved. |
+| `ERR cooler not connected` | the cooler is disconnected or didn't take it. The previous mode or profile stays active and saved, and is what runs once the cooler is back. |
 | any other `ERR` | the request is invalid. Nothing has changed, in memory or on disk. |
 
 "Active" means that the USB writes succeeded. The cooler itself doesn't confirm a
@@ -356,7 +373,8 @@ Map each of these to a distinct UI state — they need different user actions.
 | connect/read timeout | daemon wedged, or backlog full | "not responding"; stop polling, back off |
 | EOF with no data | nothing arrived within 200 ms after connect | client bug — send the command straight after connect |
 | `ERR incomplete request` | the newline was missing or late | client bug — end the command with `\n` |
-| `ERR cooler not connected` | the cooler didn't take the change, the previous choice stays | check the USB connection |
+| `aio=0` in `STATUS` | the cooler is disconnected or refuses writes; the daemon keeps retrying | check the USB connection, for as long as it lasts |
+| `ERR cooler not connected` | the same, noticed by a change; the previous choice stays | check the USB connection |
 | `OK saved=0` | the change is active but will be lost on restart | say so; the daemon's log has the reason, often a full disk |
 | `ERR unsupported mode n` | mode 3, or out of range | should not reach the daemon; validate in the UI |
 | socket disappears while running | service stopped, or daemon exited on its own (below) | fall back to the "not running" state, retry periodically |
@@ -371,7 +389,8 @@ brings the daemon back.
 **The daemon can exit by itself.** Its main loop only starts if libsensors
 exposes a `coretemp` or `k10temp` chip with a `temp1` input. On a machine where
 it doesn't, the daemon logs why and exits with status 1, so the unit shows as
-failed. An older daemon exits with status 0, so the unit just goes inactive.
+failed. An older daemon exits with status 0, so the unit just goes inactive. A
+missing cooler ends only a daemon without `aio` in `STATUS`.
 
 ---
 
@@ -439,11 +458,14 @@ class CoreLiquid:
         answer = self._request("STATUS")
         mode = re.search(r" mode=(\d+)", answer)
         temp = re.search(r" temp=(-?\d+)", answer)
+        aio = re.search(r" aio=(\d+)", answer)
         profile = re.search(r" profile=(\S+)", answer)
         return {
             "mode": int(mode.group(1)) if mode else None,
             # temp is 0 until the first sensor read; treat that as "unknown"
             "temp": int(temp.group(1)) if temp else None,
+            # absent from older daemons, which only ran with a cooler
+            "cooler": aio is None or aio.group(1) != "0",
             # only while a custom profile is active
             "profile": profile.group(1) if profile else None,
         }
@@ -528,6 +550,7 @@ export async function status() {
   return {
     mode: Number(a.match(/mode=(\d+)/)?.[1] ?? NaN),
     temp: Number(a.match(/temp=(-?\d+)/)?.[1] ?? NaN),
+    cooler: a.match(/ aio=(\d+)/)?.[1] !== "0",
   };
 }
 
@@ -688,6 +711,8 @@ All in `src/my_msi_driver.c`:
 | `control_serve()` | one `accept` → request → answer → `close` |
 | `profile_parse()`, `curve_check()` | everything a custom profile must satisfy |
 | `change_choice()` | writes a mode or profile to the AIO, or puts the previous one back |
+| `aio_write()` | every write to the AIO; one that fails sets `aio=0` |
+| `aio_connect()`, `aio_retry()` | open the AIO, re-apply the current choice, and only then set `aio=1` |
 | `state_save()`, `state_load()` | the saved state |
 | `control_poll()` | serves clients during the 2 s gap between temperature reads |
 | `monitor_cpu_temperature()` | the daemon loop; updates `current_temp`, pushes it to the AIO |
@@ -709,6 +734,10 @@ the 200 ms limit on a request and the curve limits. Run it with `--old` to act l
 daemon without `CAPS`, `--v3` for the last one before `PROFILE`, which answers `CAPS`
 with `version=3`, `--no-curves` for one built without curve support, or
 `--unsaved` for one that can't save and answers every change with `OK saved=0`.
+
+`--no-cooler` starts it with the cooler disconnected. To unplug the cooler and plug it
+in while the mock runs, send it `MOCK aio=0` and `MOCK aio=1`. Only the mock knows
+this command.
 
 Point your client at `/tmp/coreliquid-mock.sock` — make the path a constructor
 argument or an env var (`CORELIQUID_SOCKET`) so switching between mock and real
@@ -734,6 +763,7 @@ To exercise the error paths: kill the mock (→ `ENOENT`), `chmod 000` the socke
       healthy, each with the concrete command that fixes it.
 - [ ] The "in the group but not logged in again yet" case called out separately.
 - [ ] Reconnect with backoff while the daemon is down; never a tight retry loop.
+- [ ] `aio=0` shown for as long as it lasts, with one notification per occurrence.
 - [ ] `OK saved=0` shown as a warning: the change is active but will be lost on a restart.
 - [ ] Requests serialized through one queue; never concurrent connections.
 - [ ] Socket path configurable, for the mock and for non-standard installs.

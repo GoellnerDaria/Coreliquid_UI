@@ -13,6 +13,8 @@ add_library(coreliquid_core STATIC
         core/DriverClient.h
         core/DriverState.cpp
         core/DriverState.h
+        core/Problems.cpp
+        core/Problems.h
         core/ProfileController.cpp
         core/ProfileController.h
         core/ProfileStore.cpp

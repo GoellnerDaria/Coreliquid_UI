@@ -56,6 +56,7 @@ src/
     DriverClient      one QLocalSocket request per connection, through a single queue
     DriverState       polls STATUS, learns CAPS, works out health
     Diagnostics       socket failure -> what is wrong and how to fix it
+    Problems          what is wrong with the cooling while the driver answers
     ServiceControl    systemd over D-Bus, so polkit prompts correctly
     ProfileStore      built-in and custom profiles, in QSettings
     ProfileController applies profiles, names what the daemon reports as active
@@ -64,7 +65,7 @@ src/
   ui/
     MainWindow        readings, profile list, curve editor
     CurveChart        one draggable curve
-    ErrorBanner       the problem, the fix, the Start/Restart buttons
+    ErrorBanner       one problem, the fix, the Start/Restart buttons
     TrayController    tray icon, quick switch, notifications
 tests/                QtTest; one executable per test file
 tools/
@@ -104,6 +105,11 @@ design rather than just the code:
   (`ECONNREFUSED`) / not responding (timeout). The "added to the group but not
   logged in again yet" case gets its own message.
 
+- **`aio=0` means the cooler is disconnected**, while the driver itself is fine. The
+  window says so for as long as it lasts, with one notification per occurrence.
+  Applying is disabled meanwhile, because the daemon would refuse it, and it resumes
+  the active profile by itself.
+
 `interface.md` section 14 is the acceptance checklist for the UI.
 
 ## Profiles
@@ -132,7 +138,14 @@ one command per connection, the 200 ms limit on a request, `temp=0` before the f
 read, the curve limits. `--old` acts like a daemon without `CAPS`, `--v3` like the
 last one before `PROFILE`, with `version=3` in `CAPS`, `--no-curves`
 like one built without curve support, and `--unsaved` like one that can't save a
-change. To exercise the error paths: kill it (→ `ENOENT`),
+change. `--no-cooler` starts with the cooler disconnected. To unplug it and plug it in
+while the mock runs:
+
+```bash
+echo MOCK aio=0 | nc -U /tmp/coreliquid-mock.sock    # aio=1 to plug it in
+```
+
+To exercise the error paths: kill it (→ `ENOENT`),
 `chmod 000` the socket (→ `EACCES`), or `touch` a plain file at the path
 (→ `ECONNREFUSED`).
 

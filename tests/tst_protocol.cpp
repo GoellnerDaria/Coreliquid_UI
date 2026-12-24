@@ -55,6 +55,14 @@ private slots:
         QVERIFY(!status->speeds);
     }
 
+    void statusTellsWhetherTheCoolerIsConnected()
+    {
+        QVERIFY(!parseStatus(QStringLiteral("OK mode=5 temp=42 aio=0"))->coolerConnected);
+        QVERIFY(parseStatus(QStringLiteral("OK mode=5 temp=42 aio=1"))->coolerConnected);
+        // Daemons without the field only ran with a cooler
+        QVERIFY(parseStatus(QStringLiteral("OK mode=5 temp=42"))->coolerConnected);
+    }
+
     void statusTreatsZeroAsNoReading()
     {
         QVERIFY(!parseStatus(QStringLiteral("OK mode=2 temp=0"))->temperature);

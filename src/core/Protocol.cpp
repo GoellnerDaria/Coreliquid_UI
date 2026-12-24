@@ -43,6 +43,8 @@ std::optional<DriverStatus> parseStatus(const QString &answer)
     if (temperature && *temperature != 0)
         status.temperature = temperature;
 
+    status.coolerConnected = intField(answer, QStringLiteral("aio")) != 0;
+
     const std::optional<int> pump = intField(answer, QStringLiteral("pump"));
     const std::optional<int> fan1 = intField(answer, QStringLiteral("fan1"));
     const std::optional<int> fan2 = intField(answer, QStringLiteral("fan2"));

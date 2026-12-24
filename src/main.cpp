@@ -1,5 +1,6 @@
 #include "core/DriverClient.h"
 #include "core/DriverState.h"
+#include "core/Problems.h"
 #include "core/ProfileController.h"
 #include "core/ProfileStore.h"
 #include "core/ServiceControl.h"
@@ -43,13 +44,14 @@ int main(int argc, char *argv[])
     ServiceControl service;
     ProfileStore store;
     ProfileController controller(&driver, &store);
+    ProblemMonitor problems(&driver);
 
     QObject::connect(&driver, &DriverState::pollFailed, &service, &ServiceControl::refresh);
     QObject::connect(
         &service, &ServiceControl::unitStateChanged, &driver, &DriverState::setUnitState);
 
-    MainWindow window(&driver, &service, &store, &controller);
-    TrayController tray(&driver, &store, &controller);
+    MainWindow window(&driver, &service, &store, &controller, &problems);
+    TrayController tray(&driver, &store, &controller, &problems);
     QObject::connect(
         &tray, &TrayController::showWindowRequested, &window, &MainWindow::showAndRaise);
     QObject::connect(&instance, &SingleInstance::showRequested, &window, &MainWindow::showAndRaise);

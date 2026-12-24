@@ -1,20 +1,23 @@
 #pragma once
 
 // The window: live readings, the profile list, the curve editor, and the
-// banner explaining anything wrong with the driver.
+// banners explaining anything wrong with the driver or the cooler.
 
 #include <QMainWindow>
+#include <QVector>
 
 class QCheckBox;
 class QLabel;
 class QListWidget;
 class QPushButton;
+class QVBoxLayout;
 
 namespace coreliquid {
 
 class CurveChart;
 class DriverState;
 class ErrorBanner;
+class ProblemMonitor;
 class ProfileController;
 class ProfileStore;
 class ServiceControl;
@@ -25,7 +28,7 @@ class MainWindow : public QMainWindow {
 
 public:
     MainWindow(DriverState *driver, ServiceControl *service, ProfileStore *store,
-        ProfileController *controller, QWidget *parent = nullptr);
+        ProfileController *controller, ProblemMonitor *problems, QWidget *parent = nullptr);
 
     void showAndRaise();
 
@@ -35,6 +38,7 @@ protected:
 private:
     void buildUi();
     void refreshAll();
+    void refreshProblems();
     void refreshReadings();
     void refreshActive();
     void refreshList();
@@ -54,8 +58,11 @@ private:
     ServiceControl *m_service;
     ProfileStore *m_store;
     ProfileController *m_controller;
+    ProblemMonitor *m_problems;
 
     ErrorBanner *m_banner = nullptr;
+    QVector<ErrorBanner *> m_problemBanners;
+    QVBoxLayout *m_problemLayout = nullptr;
     QLabel *m_temperature = nullptr;
     QLabel *m_active = nullptr;
     QLabel *m_speeds = nullptr;

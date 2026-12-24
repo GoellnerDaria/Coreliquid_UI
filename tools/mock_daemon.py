@@ -2,6 +2,7 @@
 """Fake coreliquid daemon - speaks the exact control protocol, no hardware needed.
 
     python3 tools/mock_daemon.py [socket_path] [--old | --v3] [--no-curves] [--unsaved]
+                                 [--no-cooler]
     CORELIQUID_SOCKET=/tmp/coreliquid-mock.sock ./build/debug/src/coreliquid-ui
 
 Reproduces the quirks a client has to survive: one command per connection, the
@@ -13,6 +14,13 @@ requests the daemon refuses, in the same words.
              zone by zone with CURVE, and STATUS never names a profile
 --no-curves  a daemon built without curve support
 --unsaved    a daemon that can't save: every change answers "OK saved=0"
+--no-cooler  start with the cooler disconnected. Not with --old or --v3, which
+             exited without one
+
+The cooler can also be unplugged and plugged in while the mock runs, with a
+request that the real daemon doesn't have:
+
+    echo MOCK aio=0 | nc -U /tmp/coreliquid-mock.sock       # aio=1 to plug it in
 
 To exercise the error paths: kill it (-> ENOENT), chmod 000 the socket
 (-> EACCES), or touch a plain file at the path (-> ECONNREFUSED).
@@ -31,8 +39,8 @@ OLD = "--old" in FLAGS
 V3 = "--v3" in FLAGS
 CURVES = not OLD and "--no-curves" not in FLAGS
 SAVED = "OK\n" if "--unsaved" not in FLAGS else "OK saved=0\n"
-UNKNOWN = FLAGS - {"--old", "--v3", "--no-curves", "--unsaved"}
-if UNKNOWN or (OLD and V3):
+UNKNOWN = FLAGS - {"--old", "--v3", "--no-curves", "--unsaved", "--no-cooler"}
+if UNKNOWN or (OLD and V3) or ("--no-cooler" in FLAGS and (OLD or V3)):
     sys.exit(__doc__)
 PATH = ARGS[0] if ARGS else os.environ.get("CORELIQUID_SOCKET", "/tmp/coreliquid-mock.sock")
 
@@ -42,6 +50,8 @@ ZONES = 5                            # --v3: radiator 1 to 3, waterblock, pump
 REQUEST_MAX = 255                    # including the newline
 REQUEST_TIMEOUT = 0.2
 state = {"mode": 5, "temp": 0}
+hardware = {"aio": int("--no-cooler" not in FLAGS)}    # what a MOCK request changes
+DISCONNECTED = "ERR cooler not connected\n"
 profile = {}                         # id and curves of the last PROFILE
 zones = {}                           # --v3 only: the curve text of each zone
 
@@ -86,6 +96,8 @@ def set_profile(args):
         curves[group] = ",".join(f"{t}:{d}" for t, d in points)
     if len(texts) != len(GROUPS):
         return "ERR bad profile expected an id and 3 curves\n"
+    if not hardware["aio"]:
+        return DISCONNECTED
     profile.update(curves, id=profile_id)
     state["mode"] = 3
     return SAVED
@@ -105,6 +117,8 @@ def set_mode(args):
     mode = int(args)
     if mode not in MODES:
         return f"ERR unsupported mode {mode}\n"
+    if not hardware["aio"]:
+        return DISCONNECTED
     state["mode"] = mode
     return SAVED
 
@@ -162,9 +176,11 @@ def set_zone(args):
 
 def status():
     line = "OK mode={mode} temp={temp}".format(**state)
+    if not OLD and not V3:
+        line += f" aio={hardware['aio']}"
     if state["mode"] == 3 and not V3:
         line += f" profile={profile['id']}"
-    if not OLD:
+    if not OLD and hardware["aio"]:
         base = 500 + state["temp"] * 15
         line += f" pump={base + 900} fan1={base} fan2={base + 4} fan3={base - 3} wbfan={base // 2}"
     return line + "\n"
@@ -182,11 +198,15 @@ def execute(cmd):
     if cmd == "PING":
         return "OK\n"
     if cmd == "CAPS":
-        return f"OK version=4 modes=0,1,2,4,5 persist=1 curves={int(CURVES)} rpm=1\n"
+        return f"OK version=4 modes=0,1,2,4,5 persist=1 curves={int(CURVES)} rpm={hardware['aio']}\n"
     if cmd == "PROFILE" or cmd.startswith("PROFILE "):
         return set_profile(cmd[8:])
     if cmd == "GETPROFILE":
         return get_profile()
+    m = re.fullmatch(r"MOCK (\w+)=([01])", cmd)
+    if m and m.group(1) in hardware and not (OLD or V3):
+        hardware[m.group(1)] = int(m.group(2))
+        return "OK\n"
     return "ERR unknown command\n"
 
 
