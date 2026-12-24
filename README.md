@@ -101,7 +101,73 @@ is closed or minimised, and at once when it opens.
 
 ---
 
-## Quick start
+## Install
+
+You need the [driver](https://github.com/GoellnerDaria/coreliquid_driver_controll_sockets#readme)
+first, version 1.0.0 or newer. Its README covers the installation, the `coreliquid` group and
+starting the service. In short, on any distribution:
+
+1. Install the driver.
+2. Join the group with `sudo usermod -aG coreliquid $USER`, then log out and back in.
+3. Start the driver with `sudo systemctl enable --now my_msi_driver`.
+4. Install this app as below, and start **CoreLiquid** from the application menu.
+
+If something is missing, the app says what and how to fix it.
+
+### Arch Linux
+
+With the package of the driver installed:
+
+```bash
+sudo pacman -S --needed base-devel git
+git clone https://github.com/GoellnerDaria/Coreliquid_UI.git
+cd Coreliquid_UI/packaging/arch
+makepkg -si
+```
+
+This builds the last commit of the clone, without uncommitted changes. To update, run
+`git pull` and `makepkg -si` again.
+
+The package requires `coreliquid-driver` 1.0.0 or newer, so a driver that was installed with
+`make install` isn't enough for pacman. Building the package works without the driver. To
+remove the app: `sudo pacman -R coreliquid-ui`.
+
+This repository has no licence yet, so don't pass the package on.
+
+### Other distributions
+
+The app needs Qt 6.5 or newer. Debian 13, Ubuntu 26.04 and Fedora 44 have that. Debian 12
+and Ubuntu 24.04 don't. `./dependency.sh` installs these packages:
+
+| Distribution | Packages |
+| --- | --- |
+| Arch | `base-devel cmake ninja git qt6-base qt6-svg qt6-tools` |
+| Debian, Ubuntu | `build-essential cmake ninja-build git qt6-base-dev qt6-svg-plugins qt6-tools-dev qt6-tools-dev-tools libgl1-mesa-dev` |
+| Fedora | `gcc-c++ cmake ninja-build git qt6-qtbase-devel qt6-qtsvg qt6-qttools-devel` |
+
+Without the SVG package the app builds and runs, but has no icon, not even in the tray.
+
+```bash
+git clone https://github.com/GoellnerDaria/Coreliquid_UI.git
+cd Coreliquid_UI
+./dependency.sh
+./build.sh --release --install      # to /usr/local, asks for your password
+```
+
+`--install /some/prefix` installs elsewhere. The source isn't needed afterwards, but the build
+directory knows what was installed, for removing it again:
+
+```bash
+sudo xargs -d '\n' rm -v < build/release/install_manifest.txt
+```
+
+Neither way of removing the app touches your profiles in `~/.config/coreliquid`, nor the login
+entry: switch off “Start at login” first, or delete
+`~/.config/autostart/coreliquid-ui.desktop`.
+
+---
+
+## Quick start for developers
 
 ```bash
 ./dependency.sh            # install compiler, cmake, ninja, Qt 6  (pacman/apt/dnf/zypper)
@@ -119,8 +185,8 @@ is closed or minimised, and at once when it opens.
 | --- | --- |
 | Compiler | anything with C++20 (GCC 13+, Clang 16+) |
 | CMake | ≥ 3.21 |
-| Qt | ≥ 6.5 — Core, Gui, Widgets, Network; Test and Svg for the extras |
-| Runtime | membership in the `coreliquid` group, and a daemon with protocol 4, running with `startd` |
+| Qt | ≥ 6.5 — Core, Gui, Widgets, Network, DBus; Test for the tests; the SVG plugin at run time, for the icon |
+| Runtime | membership in the `coreliquid` group, and the driver 1.0.0 or newer (protocol 4), running as a service |
 
 Widgets, not QML: the goal is a lightweight, fast-starting tray app, and this
 UI is a handful of controls with no need for a QML engine in the process.
@@ -173,6 +239,7 @@ tests/                QtTest; one executable per test file
 tools/
   mock_daemon.py      fake daemon speaking the real protocol
 resources/            icon, .qrc, .desktop entry
+packaging/arch/       PKGBUILD
 interface.md          THE protocol reference - read it before writing a client
 goals.txt             what this app is for
 ```

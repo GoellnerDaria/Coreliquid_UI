@@ -1,0 +1,49 @@
+# Maintainer: Darius Göllner <https://github.com/GoellnerDaria>
+#
+# Builds the last commit of the clone that this file is in, without uncommitted changes.
+# If the file was downloaded on its own, it builds the published repository.
+
+pkgname=coreliquid-ui
+# Set by pkgver(), from the project version in CMakeLists.txt
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Tray application for the MSI MEG CoreLiquid S360 cooler'
+arch=(x86_64)
+url='https://github.com/GoellnerDaria/Coreliquid_UI'
+# No licence has been chosen yet. Until then the package is for your own use only, and
+# may not be passed on.
+license=(LicenseRef-None)
+# qt6-svg draws the icon, through a plugin
+depends=(glibc hicolor-icon-theme libgcc libstdc++ qt6-base qt6-svg)
+makedepends=(cmake git ninja)
+optdepends=('polkit: start and restart the driver from the window')
+
+_repository=$url.git
+_clone=$(git -C "$startdir" rev-parse --show-toplevel 2>/dev/null || true)
+if [[ -f $_clone/resources/coreliquid-ui.desktop ]]; then
+    _repository=file://$_clone
+fi
+source=("$pkgname::git+$_repository")
+sha256sums=(SKIP)
+
+pkgver() {
+    sed -n '/^project(/,/)/s/^ *VERSION \([0-9.]*\).*/\1/p' "$pkgname/CMakeLists.txt"
+}
+
+build() {
+    cmake -S "$pkgname" -B build -G Ninja \
+        -DCMAKE_BUILD_TYPE=None \
+        -DCMAKE_INSTALL_PREFIX=/usr
+    cmake --build build
+}
+
+check() {
+    ctest --test-dir build --output-on-failure
+}
+
+package() {
+    # The first driver with protocol 4. It is named here and not above because building and
+    # testing work without it.
+    depends+=('coreliquid-driver>=1.0.0')
+    DESTDIR="$pkgdir" cmake --install build
+}

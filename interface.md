@@ -20,7 +20,7 @@ at the exact functions if you need to extend the protocol.
         ▼
    /run/coreliquid/control.sock        (srw-rw---- root:coreliquid)
         │
-   my_msi_driver -M <mode> startd      (root, systemd service)
+   coreliquid -M <mode> startd         (root, my_msi_driver.service)
         │  ├─ every 2 s: read CPU temp via libsensors → push to AIO via HID
         │  └─ in between: accept() a client, answer it, close
         ▼
@@ -44,8 +44,9 @@ The socket is `root:coreliquid` mode `0660`, inside a directory that is
 gets `EACCES` on `connect()` — and on the directory too, so it cannot even
 `stat()` the socket.
 
+Installing the driver creates the group. Joining it is up to the user:
+
 ```bash
-sudo groupadd -f coreliquid
 sudo usermod -aG coreliquid $USER
 # log out and back in — group membership is only picked up at login
 ```
@@ -75,19 +76,22 @@ contain it. That is the "please log out and back in" state.
 
 ### 2.2 The daemon must be running with `startd`
 
-The socket exists only while the daemon runs. `my_msi_driver -M 2` without
+The socket exists only while the daemon runs. `coreliquid -M 2` without
 `startd` sets the mode once and exits without ever creating a socket.
 
 ```bash
-sudo cp my_msi_driver.service /etc/systemd/system/   # edit ExecStart path first
 sudo systemctl daemon-reload
 sudo systemctl enable --now my_msi_driver.service
 ```
 
+`make install` and the Arch package of the driver install that unit. `coreliquid --version`
+prints the version of the driver and its protocol, without touching the cooler. Version
+1.0.0 is the first with protocol 4.
+
 `RuntimeDirectory=coreliquid` in the unit makes systemd create `/run/coreliquid`
 at start and remove it at stop. The daemon also `mkdir`s it itself, so it works
-when launched by hand as root. Units installed before this line was added to the
-repository don't have it: reinstall the unit to get it.
+when launched by hand as root. Units installed by hand from older versions don't have
+this line, and override the installed one: remove them from `/etc/systemd/system`.
 
 ---
 

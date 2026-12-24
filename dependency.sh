@@ -37,8 +37,8 @@ fi
 
 # --- package sets -----------------------------------------------------------
 # build   : compiler, cmake, ninja, git
-# qt      : Qt 6 modules the CMake build asks for (Widgets, Network, Test, Svg)
-#           plus linguist for translations
+# qt      : Qt 6.5 or newer (Widgets, Network, DBus, Test), linguist for translations,
+#           and the SVG plugin, which the icon needs when the app runs
 # tools   : optional - mock daemon (python), socket pokes (socat), debugging
 declare -a PKGS
 
@@ -53,14 +53,14 @@ case "$(. /etc/os-release 2>/dev/null && echo "${ID_LIKE:-$ID}")" in
         PM_INSTALL=("${SUDO[@]}" apt-get install -y)
         PM_HAVE()  { dpkg -s "$1" >/dev/null 2>&1; }
         PKGS=(build-essential cmake ninja-build git
-              qt6-base-dev qt6-svg-dev qt6-tools-dev qt6-tools-dev-tools libgl1-mesa-dev)
+              qt6-base-dev qt6-svg-plugins qt6-tools-dev qt6-tools-dev-tools libgl1-mesa-dev)
         if [[ $WITH_TOOLS -eq 1 ]]; then PKGS+=(python3 socat gdb); fi
         if [[ $CHECK_ONLY -eq 0 ]]; then "${SUDO[@]}" apt-get update; fi
         ;;
     *fedora*|*rhel*)
         PM_INSTALL=("${SUDO[@]}" dnf install -y)
         PM_HAVE()  { rpm -q "$1" >/dev/null 2>&1; }
-        PKGS=(gcc-c++ cmake ninja-build git qt6-qtbase-devel qt6-qtsvg-devel qt6-qttools-devel)
+        PKGS=(gcc-c++ cmake ninja-build git qt6-qtbase-devel qt6-qtsvg qt6-qttools-devel)
         if [[ $WITH_TOOLS -eq 1 ]]; then PKGS+=(python3 socat gdb); fi
         ;;
     *suse*)
@@ -70,7 +70,7 @@ case "$(. /etc/os-release 2>/dev/null && echo "${ID_LIKE:-$ID}")" in
         if [[ $WITH_TOOLS -eq 1 ]]; then PKGS+=(python3 socat gdb); fi
         ;;
     *)
-        die "unsupported distribution - install by hand: a C++20 compiler, cmake >= 3.21, ninja, and the Qt 6 base/svg/tools development packages"
+        die "unsupported distribution - install by hand: a C++20 compiler, cmake >= 3.21, ninja, the Qt 6 base and tools development packages, and the Qt 6 SVG plugin"
         ;;
 esac
 
@@ -106,14 +106,13 @@ if getent group "$GROUP" >/dev/null; then
         fi
     fi
 else
-    warn "the '$GROUP' group does not exist - the daemon will keep the socket root-only"
+    warn "the '$GROUP' group does not exist - installing the driver creates it"
     if [[ $SETUP_GROUP -eq 1 && $CHECK_ONLY -eq 0 ]]; then
         "${SUDO[@]}" groupadd -f "$GROUP"
         "${SUDO[@]}" usermod -aG "$GROUP" "$USER"
-        warn "created and added - restart the driver service, then log out and back in"
+        warn "created and added - log out and back in for it to take effect"
     else
-        echo "    sudo groupadd -f $GROUP && sudo usermod -aG $GROUP $USER"
-        echo "    sudo systemctl restart my_msi_driver.service   # group is read at daemon start"
+        echo "    install the driver first, then: sudo usermod -aG $GROUP $USER"
     fi
 fi
 
