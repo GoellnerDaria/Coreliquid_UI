@@ -3,6 +3,7 @@
 // What is wrong with the cooling while the driver itself is fine. Unlike Health, several
 // of these can hold at once.
 
+#include "core/Diagnostics.h"
 #include "core/Protocol.h"
 
 #include <QObject>
@@ -20,6 +21,7 @@ enum class Problem {
 };
 
 struct ProblemReport {
+    Severity severity = Severity::Critical;
     QString title;
     QString message;
 };

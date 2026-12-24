@@ -21,6 +21,8 @@ add_library(coreliquid_core STATIC
         core/ProfileStore.h
         core/Protocol.cpp
         core/Protocol.h
+        core/Readings.cpp
+        core/Readings.h
         core/ServiceControl.cpp
         core/ServiceControl.h
         core/SingleInstance.cpp
@@ -39,8 +41,12 @@ add_library(coreliquid_widgets STATIC
         ui/ActiveNote.h
         ui/CurveChart.cpp
         ui/CurveChart.h
+        ui/ElidedLabel.cpp
+        ui/ElidedLabel.h
         ui/ErrorBanner.cpp
         ui/ErrorBanner.h
+        ui/Glyph.cpp
+        ui/Glyph.h
         ui/MainWindow.cpp
         ui/MainWindow.h
         ui/ProblemArea.cpp
@@ -51,10 +57,12 @@ add_library(coreliquid_widgets STATIC
         ui/ProfileList.h
         ui/ProfilePage.cpp
         ui/ProfilePage.h
-        ui/SettingsBar.cpp
-        ui/SettingsBar.h
+        ui/SettingsButton.cpp
+        ui/SettingsButton.h
         ui/StatusStrip.cpp
         ui/StatusStrip.h
+        ui/Theme.cpp
+        ui/Theme.h
         ui/TrayController.cpp
         ui/TrayController.h)
 

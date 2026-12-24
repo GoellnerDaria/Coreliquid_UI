@@ -26,6 +26,10 @@ struct Profile {
 
 QString builtinProfileId(Mode mode);
 
+/// The name in quotes, cut to a length that fits into a sentence. Names can have any
+/// length, and one without spaces couldn't be wrapped.
+QString quotedName(const QString &name);
+
 class ProfileStore : public QObject {
     Q_OBJECT
 

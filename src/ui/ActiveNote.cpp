@@ -3,6 +3,7 @@
 #include "core/DriverState.h"
 #include "core/ProfileController.h"
 #include "core/ProfileStore.h"
+#include "ui/Glyph.h"
 
 #include <QHBoxLayout>
 #include <QLabel>
@@ -12,7 +13,7 @@ namespace coreliquid {
 
 ActiveNote::ActiveNote(
     DriverState *driver, ProfileStore *store, ProfileController *controller, QWidget *parent)
-    : QWidget(parent)
+    : QFrame(parent)
     , m_driver(driver)
     , m_store(store)
     , m_controller(controller)
@@ -20,13 +21,17 @@ ActiveNote::ActiveNote(
     , m_add(new QPushButton(tr("Add to my profiles"), this))
     , m_applySaved(new QPushButton(tr("Apply saved version"), this))
 {
+    setProperty("tone", QStringLiteral("card"));
     m_text->setWordWrap(true);
+    m_text->setTextFormat(Qt::PlainText);
     connect(m_add, &QPushButton::clicked, this, &ActiveNote::addRequested);
     connect(m_applySaved, &QPushButton::clicked, this,
         [this] { m_controller->apply(m_controller->activeId()); });
 
     auto *layout = new QHBoxLayout(this);
-    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setContentsMargins(14, 10, 14, 10);
+    layout->setSpacing(12);
+    layout->addWidget(new GlyphLabel(Glyph::Info, &Colors::accent, this));
     layout->addWidget(m_text, 1);
     layout->addWidget(m_add);
     layout->addWidget(m_applySaved);
@@ -42,8 +47,8 @@ void ActiveNote::refresh()
     const bool unknown = m_controller->isActiveUnknown() && !m_driver->isOutdated();
     const bool differ = m_controller->curvesDiffer();
     m_text->setText(unknown ? tr("The active profile is not one of yours.")
-                            : tr("The curves running now differ from the ones saved in “%1”.")
-                                  .arg(m_controller->activeName()));
+                            : tr("The curves running now differ from the ones saved in %1.")
+                                  .arg(quotedName(m_controller->activeName())));
     m_add->setVisible(unknown);
     m_add->setEnabled(m_controller->canAddActive());
     m_applySaved->setVisible(differ);

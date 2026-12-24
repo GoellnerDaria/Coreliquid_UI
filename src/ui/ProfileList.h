@@ -1,8 +1,8 @@
 #pragma once
 
-// The profiles to choose from, with the active one marked.
+// The profiles to choose from, in two groups, with the active one marked.
 
-#include <QWidget>
+#include <QFrame>
 
 class QListWidget;
 class QPushButton;
@@ -13,7 +13,7 @@ class DriverState;
 class ProfileController;
 class ProfileStore;
 
-class ProfileList : public QWidget {
+class ProfileList : public QFrame {
     Q_OBJECT
 
 public:
@@ -28,22 +28,17 @@ signals:
     /// The user has double-clicked a profile.
     void applyRequested(const QString &id);
     void newRequested();
-    void duplicateRequested(const QString &id);
-    void renameRequested(const QString &id);
-    void deleteRequested(const QString &id);
 
 private:
     void rebuild();
-    void refreshButtons();
+    void addHeader(const QString &text);
+    void refreshNew();
 
     DriverState *m_driver;
     ProfileStore *m_store;
     ProfileController *m_controller;
     QListWidget *m_list;
     QPushButton *m_new;
-    QPushButton *m_duplicate;
-    QPushButton *m_rename;
-    QPushButton *m_delete;
     bool m_rebuilding = false;
     bool m_selectActive = true; ///< Until the daemon has first said what is active
 };

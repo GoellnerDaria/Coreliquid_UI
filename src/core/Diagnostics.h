@@ -35,8 +35,14 @@ enum class GroupState {
     Missing,
 };
 
+enum class Severity {
+    Warning, ///< Something is limited, the cooler is fine
+    Critical, ///< The cooler can't be controlled
+};
+
 struct HealthReport {
     Health health = Health::Connecting;
+    Severity severity = Severity::Critical;
     QString title;
     QString message;
     QString fixCommand; ///< Empty when there is nothing to run

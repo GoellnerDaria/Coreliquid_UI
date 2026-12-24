@@ -13,14 +13,18 @@ class QPushButton;
 
 namespace coreliquid {
 
+class GlyphLabel;
+
 class ErrorBanner : public QFrame {
     Q_OBJECT
 
 public:
     explicit ErrorBanner(QWidget *parent = nullptr);
 
+    /// Hides the banner if there is nothing wrong with the driver.
     void showReport(const HealthReport &report);
     void showProblem(Problem problem);
+    void showWarning(const QString &text);
     void setBusy(bool busy);
 
 signals:
@@ -28,6 +32,9 @@ signals:
     void restartRequested();
 
 private:
+    void setSeverity(Severity severity);
+
+    GlyphLabel *m_icon;
     QLabel *m_title;
     QLabel *m_message;
     QWidget *m_commandRow;

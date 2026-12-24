@@ -25,8 +25,8 @@ public:
     static CurvePoint clampPoint(
         const Curve &curve, int index, CurvePoint requested, FanGroup group);
 
-    QSize sizeHint() const override { return { 240, 220 }; }
-    QSize minimumSizeHint() const override { return { 160, 160 }; }
+    QSize sizeHint() const override { return { 240, 180 }; }
+    QSize minimumSizeHint() const override;
 
 signals:
     /// The user finished dragging a point.
@@ -40,6 +40,7 @@ protected:
 
 private:
     QRectF plotArea() const;
+    QFont titleFont() const;
     CurvePoint valueAt(const QPointF &position) const;
 
     FanGroup m_group;

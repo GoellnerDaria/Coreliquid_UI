@@ -6,6 +6,7 @@
 #include "core/ServiceControl.h"
 #include "core/SingleInstance.h"
 #include "ui/MainWindow.h"
+#include "ui/Theme.h"
 #include "ui/TrayController.h"
 
 #include <QApplication>
@@ -39,6 +40,7 @@ int main(int argc, char *argv[])
     if (!instance.claim())
         return 0;
 
+    const Theme theme;
     DriverClient client;
     DriverState driver(&client);
     ServiceControl service;

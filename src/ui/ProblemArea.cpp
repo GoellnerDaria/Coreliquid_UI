@@ -15,10 +15,14 @@ ProblemArea::ProblemArea(
     , m_driver(driver)
     , m_problems(problems)
     , m_banner(new ErrorBanner(this))
+    , m_notice(new ErrorBanner(this))
     , m_layout(new QVBoxLayout(this))
 {
     m_layout->setContentsMargins(0, 0, 0, 0);
+    m_layout->setSpacing(8);
     m_layout->addWidget(m_banner);
+    m_layout->addWidget(m_notice);
+    m_notice->hide();
 
     connect(driver, &DriverState::healthChanged, this, &ProblemArea::refreshDriver);
     connect(problems, &ProblemMonitor::changed, this, &ProblemArea::refreshProblems);
@@ -46,16 +50,23 @@ void ProblemArea::refreshProblems()
     for (Problem problem : m_problems->current()) {
         auto *banner = new ErrorBanner(this);
         banner->showProblem(problem);
-        m_layout->addWidget(banner);
+        m_layout->insertWidget(m_layout->indexOf(m_notice), banner);
         m_problemBanners << banner;
     }
+    updateVisibility();
+}
+
+void ProblemArea::showNotice(const QString &text)
+{
+    m_notice->showWarning(text);
+    m_notice->setVisible(!text.isEmpty());
     updateVisibility();
 }
 
 void ProblemArea::updateVisibility()
 {
     // An empty area would still take its share of the spacing around it
-    setVisible(!m_banner->isHidden() || !m_problemBanners.isEmpty());
+    setVisible(!m_banner->isHidden() || !m_problemBanners.isEmpty() || !m_notice->isHidden());
 }
 
 } // namespace coreliquid

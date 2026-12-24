@@ -4,6 +4,7 @@
 
 #include <QInputDialog>
 #include <QMessageBox>
+#include <QPushButton>
 
 namespace coreliquid {
 
@@ -48,9 +49,14 @@ void ProfileActions::remove(const QString &id)
     const std::optional<Profile> profile = m_store->profile(id);
     if (!profile)
         return;
-    const auto answer = QMessageBox::question(m_window, tr("Delete profile"),
-        tr("Delete “%1”? This cannot be undone.").arg(profile->name));
-    if (answer == QMessageBox::Yes)
+    QMessageBox question(m_window);
+    question.setWindowTitle(tr("Delete profile"));
+    question.setTextFormat(Qt::PlainText);
+    question.setText(tr("Delete %1? This cannot be undone.").arg(quotedName(profile->name)));
+    const QAbstractButton *confirm = question.addButton(tr("Delete"), QMessageBox::AcceptRole);
+    question.setDefaultButton(question.addButton(QMessageBox::Cancel));
+    question.exec();
+    if (question.clickedButton() == confirm)
         m_store->remove(id);
 }
 

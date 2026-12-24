@@ -11,7 +11,9 @@ coreliquid_add_test(diagnostics coreliquid_core)
 coreliquid_add_test(profilestore coreliquid_core)
 coreliquid_add_test(driver coreliquid_core)
 coreliquid_add_test(problems coreliquid_core)
+coreliquid_add_test(readings coreliquid_core)
 
-# The only test that needs widgets; the offscreen platform means no display.
+# These need widgets; the offscreen platform means no display.
+coreliquid_add_test(theme coreliquid_widgets)
 coreliquid_add_test(ui coreliquid_widgets)
-set_tests_properties(ui PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+set_tests_properties(theme ui PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)

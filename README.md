@@ -7,6 +7,15 @@ A tray application showing live temperature and fan speeds, switching between
 the cooler's built-in modes and saved custom fan curves, and explaining in the
 window itself whatever is wrong with the driver.
 
+The window shows the live readings on top, the profiles on the left and the selected
+one beside them. `✓` marks the active profile. A reading the driver doesn't have
+shows as “—”. The radiator shows one speed if the cooler reports only one, as the S360
+does, and all three otherwise. The `⋯` button renames or deletes a profile, and the
+gear button holds “Keep running in the tray”, “Start at login” and the versions.
+
+Light and dark colours follow the desktop, also while the app runs. Everything can be
+reached with Tab, the arrow keys and Space.
+
 The daemon decides what is active. The app shows what it reports, whoever changed
 it, and changes the cooling only when you ask.
 
@@ -57,6 +66,7 @@ src/
     DriverState       polls STATUS, learns CAPS, works out health
     Diagnostics       socket failure -> what is wrong and how to fix it
     Problems          what is wrong with the cooling while the driver answers
+    Readings          the live readings as text, “—” for a missing one
     ServiceControl    systemd over D-Bus, so polkit prompts correctly
     ProfileStore      built-in and custom profiles, in QSettings
     ProfileController applies profiles, names what the daemon reports as active
@@ -72,7 +82,10 @@ src/
     ProfilePage       the selected profile, its curves, Apply
     CurveChart        one draggable curve
     ProfileActions    the dialogs to create, copy, rename and delete
-    SettingsBar       staying in the tray, start at login
+    SettingsButton    the gear menu: tray, start at login, versions
+    Theme             all colours and control styles, light and dark
+    Glyph             the few symbols, drawn in the current colours
+    ElidedLabel       a name that ends in “…” where there is no room
     TrayController    tray icon, quick switch, notifications
 tests/                QtTest; one executable per test file
 tools/
@@ -170,5 +183,7 @@ so nothing needs recompiling to switch between mock and real daemon.
 - Everything lives in `namespace coreliquid`.
 - Headers include as `"core/Protocol.h"` — `src/` is the include root.
 - `./build.sh -- -DCORELIQUID_WARNINGS_AS_ERRORS=ON` before opening a PR.
+- Colours come from `Theme` only. List a new text and background pair in `tst_theme`,
+  which checks the contrast. Red and amber are for problems, with an icon or text.
 - User-visible strings go through `tr()`; Qt LinguistTools is already wired up
   for when translations start.

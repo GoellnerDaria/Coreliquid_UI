@@ -4,11 +4,17 @@
 #include "core/ProfileController.h"
 #include "core/ProfileStore.h"
 #include "ui/CurveChart.h"
+#include "ui/ElidedLabel.h"
+#include "ui/Glyph.h"
 
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QMenu>
 #include <QPushButton>
+#include <QToolButton>
 #include <QVBoxLayout>
+
+#include <utility>
 
 namespace coreliquid {
 
@@ -37,10 +43,13 @@ namespace {
 
 ProfilePage::ProfilePage(
     DriverState *driver, ProfileStore *store, ProfileController *controller, QWidget *parent)
-    : QWidget(parent)
+    : QFrame(parent)
     , m_driver(driver)
     , m_store(store)
     , m_controller(controller)
+    , m_title(new ElidedLabel(this))
+    , m_duplicate(new QPushButton(tr("Duplicate"), this))
+    , m_more(new QToolButton(this))
     , m_detail(new QLabel(this))
     , m_editor(new QWidget(this))
     , m_radiator(new CurveChart(FanGroup::Radiator, tr("Radiator fans"), m_editor))
@@ -49,7 +58,31 @@ ProfilePage::ProfilePage(
     , m_curveNote(new QLabel(this))
     , m_apply(new QPushButton(tr("Apply"), this))
 {
+    setProperty("tone", QStringLiteral("card"));
+    QFont titleFont = scaledFont(m_title->font(), 1.4);
+    titleFont.setBold(true);
+    m_title->setFont(titleFont);
+
+    connect(m_duplicate, &QPushButton::clicked, this, [this] { emit duplicateRequested(m_id); });
+    m_more->setIcon(glyphIcon(Glyph::More));
+    m_more->setIconSize({ fontMetrics().height(), fontMetrics().height() });
+    m_more->setToolTip(tr("More actions"));
+    m_more->setAccessibleName(tr("More actions"));
+    m_more->setPopupMode(QToolButton::InstantPopup);
+    m_more->setFocusPolicy(Qt::StrongFocus);
+    auto *menu = new QMenu(m_more);
+    menu->addAction(tr("Rename…"), this, [this] { emit renameRequested(m_id); });
+    menu->addAction(tr("Delete…"), this, [this] { emit deleteRequested(m_id); });
+    m_more->setMenu(menu);
+    auto *header = new QHBoxLayout;
+    header->setSpacing(8);
+    header->addWidget(m_title, 1);
+    header->addWidget(m_duplicate);
+    header->addWidget(m_more);
+
+    m_detail->setProperty("caption", true);
     m_detail->setWordWrap(true);
+    m_curveNote->setProperty("caption", true);
     m_curveNote->setWordWrap(true);
     m_curveNote->setText(tr("Custom fan curves are not available yet: the installed driver "
                             "does not support them. The built-in modes still work."));
@@ -61,14 +94,16 @@ ProfilePage::ProfilePage(
         connect(chart, &CurveChart::curveEdited, this, &ProfilePage::saveEditedCurves);
     }
 
-    m_apply->setDefault(true);
+    m_apply->setProperty("primary", true);
     connect(m_apply, &QPushButton::clicked, this, [this] { m_controller->apply(m_id); });
     auto *applyRow = new QHBoxLayout;
     applyRow->addStretch();
     applyRow->addWidget(m_apply);
 
     auto *layout = new QVBoxLayout(this);
-    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setContentsMargins(18, 14, 18, 14);
+    layout->setSpacing(10);
+    layout->addLayout(header);
     layout->addWidget(m_detail);
     layout->addWidget(m_editor, 1);
     layout->addWidget(m_curveNote);
@@ -100,6 +135,11 @@ void ProfilePage::refresh()
     // Until connected, what the driver supports isn't known. The banner covers an old one.
     m_curveNote->setVisible(m_driver->isConnected() && !m_driver->isOutdated() && !curvesSupported);
 
+    m_title->setText(profile ? profile->name : QString());
+    m_duplicate->setVisible(custom);
+    m_duplicate->setEnabled(curvesSupported);
+    m_more->setVisible(custom);
+
     if (custom) {
         m_radiator->setCurve(profile->curves->radiator);
         m_waterblock->setCurve(profile->curves->waterblock);
@@ -117,7 +157,13 @@ void ProfilePage::refreshApply()
 {
     const std::optional<Profile> profile = m_store->profile(m_id);
     const QString reason = profile ? m_controller->cannotApplyReason(*profile) : QString();
-    m_apply->setEnabled(profile && reason.isEmpty());
+    const bool enabled = profile && reason.isEmpty();
+    // It is disabled while a profile is being applied, and the focus would be lost each time
+    if (!enabled && m_apply->hasFocus())
+        m_focusApplyAgain = m_controller->isApplying();
+    m_apply->setEnabled(enabled);
+    if (enabled && std::exchange(m_focusApplyAgain, false))
+        m_apply->setFocus();
     m_apply->setToolTip(reason);
 }
 

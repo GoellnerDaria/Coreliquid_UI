@@ -3,7 +3,7 @@
 // Shown while the running profile isn't one the user has saved, or not as saved, with
 // the way out.
 
-#include <QWidget>
+#include <QFrame>
 
 class QLabel;
 class QPushButton;
@@ -14,7 +14,7 @@ class DriverState;
 class ProfileController;
 class ProfileStore;
 
-class ActiveNote : public QWidget {
+class ActiveNote : public QFrame {
     Q_OBJECT
 
 public:

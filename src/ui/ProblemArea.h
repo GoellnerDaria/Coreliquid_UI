@@ -1,7 +1,7 @@
 #pragma once
 
 // Everything wrong right now, for as long as it lasts: the driver's state first, then
-// what is wrong with the cooling.
+// what is wrong with the cooling, then what came of the last thing the user did.
 
 #include <QVector>
 #include <QWidget>
@@ -22,6 +22,9 @@ public:
     ProblemArea(DriverState *driver, ServiceControl *service, ProblemMonitor *problems,
         QWidget *parent = nullptr);
 
+    /// Shown until the next call. An empty text removes it.
+    void showNotice(const QString &text);
+
 private:
     void refreshDriver();
     void refreshProblems();
@@ -30,6 +33,7 @@ private:
     DriverState *m_driver;
     ProblemMonitor *m_problems;
     ErrorBanner *m_banner;
+    ErrorBanner *m_notice;
     QVector<ErrorBanner *> m_problemBanners;
     QVBoxLayout *m_layout;
 };

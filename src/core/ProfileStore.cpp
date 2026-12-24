@@ -7,12 +7,21 @@ namespace coreliquid {
 namespace {
 
     const auto kProfilesKey = QStringLiteral("profiles");
+    constexpr int kLongestQuotedName = 32;
 
 } // namespace
 
 QString builtinProfileId(Mode mode)
 {
     return QStringLiteral("builtin:%1").arg(static_cast<int>(mode));
+}
+
+QString quotedName(const QString &name)
+{
+    const QString shown = name.size() > kLongestQuotedName
+        ? name.first(kLongestQuotedName - 1).trimmed() + QStringLiteral("…")
+        : name;
+    return QStringLiteral("“%1”").arg(shown);
 }
 
 ProfileStore::ProfileStore(const QString &settingsFile, QObject *parent)

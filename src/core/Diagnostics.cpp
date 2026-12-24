@@ -167,6 +167,7 @@ HealthReport describeHealth(Health health)
         report.message = tr("This version of the app may not match the installed driver.");
         break;
     case Health::DriverOutdated:
+        report.severity = Severity::Warning;
         report.title = tr("Please update the driver");
         report.message = tr("The running driver is too old for this app. You can watch the "
                             "cooler, but not switch profiles. Install the current driver, then "

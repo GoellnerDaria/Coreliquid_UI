@@ -5,16 +5,15 @@
 
 #include <QMainWindow>
 
-class QLabel;
-
 namespace coreliquid {
 
 class DriverState;
+class ProblemArea;
 class ProblemMonitor;
 class ProfileController;
 class ProfileStore;
 class ServiceControl;
-class SettingsBar;
+class SettingsButton;
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -31,10 +30,9 @@ protected:
 private:
     void followOutcomes(
         DriverState *driver, ServiceControl *service, ProfileController *controller);
-    void showNotice(const QString &text);
 
-    QLabel *m_notice;
-    SettingsBar *m_settings;
+    ProblemArea *m_problems;
+    SettingsButton *m_settings;
 };
 
 } // namespace coreliquid

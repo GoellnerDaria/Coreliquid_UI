@@ -1,5 +1,7 @@
 #include "ui/CurveChart.h"
 
+#include "ui/Theme.h"
+
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -32,7 +34,24 @@ void CurveChart::setCurve(const Curve &curve)
 
 QRectF CurveChart::plotArea() const
 {
-    return QRectF(rect()).adjusted(34, 28, -12, -24);
+    // Room for the title above, and for the numbers left and below
+    const QFontMetrics metrics = fontMetrics();
+    const int number = metrics.horizontalAdvance(QStringLiteral("100"));
+    return QRectF(rect()).adjusted(
+        number + 9, metrics.height() + 10, -(number / 2 + 1), -(metrics.height() + 6));
+}
+
+QSize CurveChart::minimumSizeHint() const
+{
+    return { std::max(160, QFontMetrics(titleFont()).horizontalAdvance(m_title) + 8),
+        std::max(160, fontMetrics().height() * 8) };
+}
+
+QFont CurveChart::titleFont() const
+{
+    QFont title = font();
+    title.setBold(true);
+    return title;
 }
 
 QPointF CurveChart::pointPosition(int index) const
@@ -74,14 +93,12 @@ void CurveChart::paintEvent(QPaintEvent *)
     forbidden.setAlpha(45);
     QColor grid = colors.color(QPalette::Text);
     grid.setAlpha(40);
-    QColor line = isEnabled() ? colors.color(QPalette::Highlight)
-                              : colors.color(QPalette::Disabled, QPalette::Text);
+    QColor line = isEnabled() ? coreliquid::colors().accent : coreliquid::colors().mutedText;
 
     painter.setPen(colors.color(QPalette::Text));
-    QFont titleFont = font();
-    titleFont.setBold(true);
-    painter.setFont(titleFont);
-    painter.drawText(QRectF(0, 0, width(), 24), Qt::AlignHCenter | Qt::AlignVCenter, m_title);
+    painter.setFont(titleFont());
+    painter.drawText(QRectF(0, 0, width(), fontMetrics().height() + 6),
+        Qt::AlignHCenter | Qt::AlignVCenter, m_title);
     painter.setFont(font());
 
     painter.fillRect(
@@ -89,6 +106,10 @@ void CurveChart::paintEvent(QPaintEvent *)
             area.width(), area.height() * minimumDuty(m_group) / 100.0),
         forbidden);
 
+    const int textHeight = fontMetrics().height();
+    const int widest = fontMetrics().horizontalAdvance(QStringLiteral("100"));
+    // With a large font there is only room for every second number
+    const int step = area.width() / 5 > widest + 2 ? 20 : 40;
     for (int value = 0; value <= 100; value += 20) {
         const qreal x = area.left() + area.width() * value / 100.0;
         const qreal y = area.bottom() - area.height() * value / 100.0;
@@ -96,10 +117,11 @@ void CurveChart::paintEvent(QPaintEvent *)
         painter.drawLine(QPointF(x, area.top()), QPointF(x, area.bottom()));
         painter.drawLine(QPointF(area.left(), y), QPointF(area.right(), y));
         painter.setPen(colors.color(QPalette::PlaceholderText));
-        painter.drawText(
-            QRectF(x - 18, area.bottom() + 3, 36, 18), Qt::AlignCenter, QString::number(value));
-        painter.drawText(QRectF(0, y - 9, area.left() - 5, 18), Qt::AlignRight | Qt::AlignVCenter,
-            QString::number(value));
+        if (value % step == 0)
+            painter.drawText(QRectF(x - widest, area.bottom() + 3, widest * 2, textHeight),
+                Qt::AlignCenter, QString::number(value));
+        painter.drawText(QRectF(0, y - textHeight / 2.0, area.left() - 5, textHeight),
+            Qt::AlignRight | Qt::AlignVCenter, QString::number(value));
     }
 
     QPainterPath path;

@@ -14,6 +14,13 @@ class TestProfileStore : public QObject {
     QTemporaryDir m_dir;
 
 private slots:
+    void quotedNamesAreCutToFitASentence()
+    {
+        QCOMPARE(quotedName(QStringLiteral("Night")), QStringLiteral("“Night”"));
+        QCOMPARE(quotedName(QString(300, QLatin1Char('W'))),
+            QStringLiteral("“") + QString(31, QLatin1Char('W')) + QStringLiteral("…”"));
+    }
+
     void cleanup() { QFile::remove(file()); }
 
     void builtinsAlwaysExist()
