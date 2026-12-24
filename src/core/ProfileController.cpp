@@ -38,19 +38,21 @@ void ProfileController::apply(const QString &id)
     m_applyingId = id;
     emit stateChanged();
 
-    auto done = [this, id, name = profile->name](const QString &error) {
+    auto done = [this, id, name = profile->name](const DriverState::ChangeResult &result) {
         m_applyingId.clear();
-        if (error.isEmpty()) {
+        if (result.error.isEmpty()) {
             m_changedExternally = false;
             m_store->setActiveId(id);
+            if (!result.saved)
+                emit notSavedByDriver(name);
         }
         else {
-            emit applyFailed(name, error);
+            emit applyFailed(name, result.error);
         }
         emit stateChanged();
     };
     if (profile->isCustom())
-        m_driver->applyCurves(*profile->curves, done);
+        m_driver->setProfile(id, *profile->curves, done);
     else
         m_driver->setMode(profile->mode, done);
 }

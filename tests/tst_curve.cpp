@@ -51,27 +51,6 @@ private slots:
         QVERIFY(validateCurve(curve, FanGroup::Radiator).isEmpty());
     }
 
-    void commandsCoverEveryZoneInOrder()
-    {
-        FanCurves curves = defaultFanCurves();
-        const QStringList commands = curveCommands(curves);
-        QCOMPARE(commands.size(), 5);
-        const QString radiator = QStringLiteral("30:25 40:35 50:45 60:60 70:75 75:85 80:100");
-        QCOMPARE(commands[0], QStringLiteral("CURVE 0 ") + radiator);
-        QCOMPARE(commands[2], QStringLiteral("CURVE 2 ") + radiator);
-        QVERIFY(commands[3].startsWith(QLatin1String("CURVE 3 30:30")));
-        QVERIFY(commands[4].startsWith(QLatin1String("CURVE 4 30:60")));
-    }
-
-    void commandFitsTheDaemonsBuffer()
-    {
-        Curve curve;
-        for (int i = 0; i < kCurvePoints; ++i)
-            curve[i] = { 100, 100 };
-        FanCurves curves { curve, curve, curve };
-        QVERIFY(curveCommands(curves)[4].size() < 255);
-    }
-
     void serializationRoundTrips()
     {
         const Curve curve = defaultFanCurves().pump;

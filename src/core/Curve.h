@@ -5,7 +5,6 @@
 // word, these exist so the UI can refuse a bad curve before sending it.
 
 #include <QString>
-#include <QStringList>
 
 #include <array>
 #include <optional>
@@ -49,11 +48,7 @@ QString validateCurves(const FanCurves &curves);
 /// A valid starting point for a new custom profile.
 FanCurves defaultFanCurves();
 
-/// The five CURVE commands that configure every zone, in zone order: radiator
-/// fans 1 to 3, waterblock fan, pump.
-QStringList curveCommands(const FanCurves &curves);
-
-/// Storage form of a curve, "t:d,t:d,...".
+/// Storage and wire form of a curve, "t:d,t:d,...".
 QString serializeCurve(const Curve &curve);
 std::optional<Curve> parseCurve(const QString &text);
 

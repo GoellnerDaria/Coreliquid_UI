@@ -30,6 +30,8 @@ public:
 signals:
     void stateChanged();
     void applyFailed(const QString &profileName, const QString &reason);
+    /// The profile is active, but the driver will forget it when it restarts.
+    void notSavedByDriver(const QString &profileName);
 
 private:
     void onReconnected();

@@ -73,6 +73,17 @@ MainWindow::MainWindow(DriverState *driver, ServiceControl *service, ProfileStor
         [this](const QString &name, const QString &reason) {
             showNotice(tr("Could not apply “%1”: %2").arg(name, reason));
         });
+    connect(controller, &ProfileController::notSavedByDriver, this, [this](const QString &name) {
+        showNotice(tr("“%1” is active, but the driver could not save it. It will be lost when the "
+                      "driver or the computer restarts. Check that the disk is not full, then "
+                      "apply it again.")
+                .arg(name));
+    });
+    // The tray can apply a profile too, and what is shown is about the last attempt
+    connect(controller, &ProfileController::stateChanged, this, [this] {
+        if (m_controller->isApplying())
+            showNotice({ });
+    });
 
     connect(m_banner, &ErrorBanner::startRequested, service, &ServiceControl::start);
     connect(m_banner, &ErrorBanner::restartRequested, service, &ServiceControl::restart);
@@ -361,7 +372,6 @@ void MainWindow::showNotice(const QString &text)
 
 void MainWindow::applySelected()
 {
-    showNotice({ });
     m_controller->apply(selectedId());
 }
 

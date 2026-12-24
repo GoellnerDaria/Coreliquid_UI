@@ -19,8 +19,11 @@ class DriverState : public QObject {
     Q_OBJECT
 
 public:
-    /// Called with an empty string on success, the reason on failure.
-    using Done = std::function<void(const QString &error)>;
+    struct ChangeResult {
+        QString error; ///< Empty on success, the reason on failure
+        bool saved = true; ///< False if the change is active but lost on a restart
+    };
+    using Done = std::function<void(const ChangeResult &result)>;
 
     explicit DriverState(DriverClient *client, QObject *parent = nullptr);
 
@@ -34,9 +37,8 @@ public:
 
     void setMode(Mode mode, Done done);
 
-    /// Configures every zone, then enters Customize. Stops at the first refused
-    /// curve, so the AIO never enters Customize with a half-applied set.
-    void applyCurves(const FanCurves &curves, Done done);
+    /// All or nothing: on failure the previous mode or profile stays active.
+    void setProfile(const QString &id, const FanCurves &curves, Done done);
 
 public slots:
     void setUnitState(coreliquid::UnitState state);
@@ -55,7 +57,7 @@ private:
     void handleFailure(const DriverReply &reply);
     void setHealth(Health health);
     void schedule(std::chrono::milliseconds delay);
-    void sendCurves(QStringList commands, Done done);
+    void sendChange(const QString &command, Done done);
     QString describeError(const DriverReply &reply) const;
 
     DriverClient *m_client;

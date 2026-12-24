@@ -1,6 +1,7 @@
 #include "core/Curve.h"
 
 #include <QCoreApplication>
+#include <QStringList>
 
 namespace coreliquid {
 
@@ -22,14 +23,6 @@ namespace {
             return tr("Pump");
         }
         return { };
-    }
-
-    QString pointsToString(const Curve &curve, QChar separator)
-    {
-        QStringList points;
-        for (const CurvePoint &point : curve)
-            points << QStringLiteral("%1:%2").arg(point.temperature).arg(point.duty);
-        return points.join(separator);
     }
 
 } // namespace
@@ -83,22 +76,12 @@ FanCurves defaultFanCurves()
     return curves;
 }
 
-QStringList curveCommands(const FanCurves &curves)
-{
-    const std::array<const Curve *, 5> zones = { &curves.radiator, &curves.radiator,
-        &curves.radiator, &curves.waterblock, &curves.pump };
-    QStringList commands;
-    for (int zone = 0; zone < static_cast<int>(zones.size()); ++zone) {
-        commands << QStringLiteral("CURVE %1 %2")
-                        .arg(zone)
-                        .arg(pointsToString(*zones[zone], QLatin1Char(' ')));
-    }
-    return commands;
-}
-
 QString serializeCurve(const Curve &curve)
 {
-    return pointsToString(curve, QLatin1Char(','));
+    QStringList points;
+    for (const CurvePoint &point : curve)
+        points << QStringLiteral("%1:%2").arg(point.temperature).arg(point.duty);
+    return points.join(QLatin1Char(','));
 }
 
 std::optional<Curve> parseCurve(const QString &text)

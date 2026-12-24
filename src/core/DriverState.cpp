@@ -101,31 +101,25 @@ QString DriverState::describeError(const DriverReply &reply) const
 
 void DriverState::setMode(Mode mode, Done done)
 {
-    m_client->request(modeCommand(mode), [this, done = std::move(done)](const DriverReply &reply) {
-        done(reply.isOk() ? QString() : describeError(reply));
+    sendChange(modeCommand(mode), std::move(done));
+}
+
+void DriverState::setProfile(const QString &id, const FanCurves &curves, Done done)
+{
+    sendChange(profileCommand(id, curves), std::move(done));
+}
+
+void DriverState::sendChange(const QString &command, Done done)
+{
+    m_client->request(command, [this, done = std::move(done)](const DriverReply &reply) {
+        ChangeResult result;
+        if (reply.isOk())
+            result.saved = !isUnsaved(reply.answer);
+        else
+            result.error = describeError(reply);
+        done(result);
         pollNow();
     });
-}
-
-void DriverState::applyCurves(const FanCurves &curves, Done done)
-{
-    sendCurves(curveCommands(curves), std::move(done));
-}
-
-void DriverState::sendCurves(QStringList commands, Done done)
-{
-    if (commands.isEmpty()) {
-        setMode(Mode::Customize, std::move(done));
-        return;
-    }
-    const QString command = commands.takeFirst();
-    m_client->request(command,
-        [this, commands = std::move(commands), done = std::move(done)](const DriverReply &reply) {
-            if (reply.isOk())
-                sendCurves(commands, done);
-            else
-                done(describeError(reply));
-        });
 }
 
 } // namespace coreliquid

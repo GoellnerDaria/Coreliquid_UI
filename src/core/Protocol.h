@@ -5,6 +5,8 @@
 // touching anything in this directory.  Nothing here talks to the socket; the
 // client (DriverClient) is still to be written.
 
+#include "core/Curve.h"
+
 #include <QString>
 #include <QVector>
 
@@ -19,7 +21,7 @@ enum class Mode : int {
     Silent    = 0,
     Balance   = 1,
     Game      = 2,
-    Customize = 3,  ///< Only with DriverCaps::curves, entered through a custom profile
+    Customize = 3,  ///< Only with DriverCaps::curves, entered by a PROFILE request
     Default   = 4,
     Smart     = 5,
 };
@@ -50,8 +52,8 @@ inline constexpr auto kControlGroup = "coreliquid";
 /// systemd unit that runs the daemon.
 inline constexpr auto kServiceUnit = "my_msi_driver.service";
 
-/// One request per connection; the daemon arms a 200 ms recv timeout after
-/// accept(), so the command must go out in a single write straight after
+/// One request per connection; the daemon waits 200 ms after accept() for the
+/// whole line, newline included, so the command must go out straight after
 /// connect(). 2 s covers one full temperature cycle with margin.
 inline constexpr std::chrono::milliseconds kRequestTimeout{2000};
 
@@ -90,6 +92,13 @@ QString modeName(Mode mode);
 /// Canonical wire form of a MODE request, e.g. "MODE 5". Callers must reject
 /// non-settable modes themselves (interface.md, section 14: validate in the UI).
 QString modeCommand(Mode mode);
+
+/// Wire form of a PROFILE request, which applies a custom profile in one go.
+QString profileCommand(const QString &id, const FanCurves &curves);
+
+/// True for a successful answer to a change that the daemon couldn't save, so
+/// that it will be lost when the daemon restarts.
+bool isUnsaved(const QString &answer);
 
 /// Socket path in effect: $CORELIQUID_SOCKET, else kDefaultSocketPath.
 QString socketPath();

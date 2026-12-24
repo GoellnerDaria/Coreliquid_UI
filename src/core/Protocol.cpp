@@ -98,6 +98,18 @@ QString modeCommand(Mode mode)
     return QStringLiteral("MODE %1").arg(static_cast<int>(mode));
 }
 
+QString profileCommand(const QString &id, const FanCurves &curves)
+{
+    return QStringLiteral("PROFILE %1 %2 %3 %4")
+        .arg(id, serializeCurve(curves.radiator), serializeCurve(curves.waterblock),
+             serializeCurve(curves.pump));
+}
+
+bool isUnsaved(const QString &answer)
+{
+    return answer.startsWith(QLatin1String("OK")) && intField(answer, QStringLiteral("saved")) == 0;
+}
+
 QString socketPath()
 {
     const QByteArray fromEnv = qgetenv(kSocketPathEnvVar);

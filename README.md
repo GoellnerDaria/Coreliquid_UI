@@ -76,18 +76,17 @@ Keep `core/` free of widgets — that is what makes it testable without a displa
 All of this comes from `interface.md`; these are the ones that change the
 design rather than just the code:
 
-- **One command per connection**, sent in a single write straight after
-  `connect()`. The daemon answers once and hangs up. Never pipeline, never keep
+- **One command per connection**, one line sent straight after `connect()`. The daemon answers once and hangs up. Never pipeline, never keep
   a session open, never open concurrent connections.
 - **No push channel.** Live temperature means polling `STATUS` every 1–2 s.
   Polling faster gains nothing — the daemon only reads the sensor every 2 s.
 - **Never block the UI thread on the socket.** `QLocalSocket` is used
   asynchronously, so no worker thread is needed.
 - **`temp=0` means "no reading yet"**, not 0 °C. Render it as "—".
-- **`OK` means "sent", not "applied".** Reconcile optimistic mode switches
-  against the next `STATUS`; the daemon is authoritative.
-- **Mode 3 (Customize) depends on the driver.** `curves=1` in `CAPS` is what
-  enables the curve editor; validate before sending.
+- **`OK` means the cooler took it**, and `OK saved=0` that the driver will forget it
+  on a restart, which the UI warns about.
+- **A custom profile is one `PROFILE` command**, all or nothing. `curves=1` in `CAPS`
+  is what enables the curve editor; validate before sending.
 - **The daemon is authoritative.** One with `persist=1` keeps its own mode; only
   a daemon without it gets the user's choice re-applied when it comes back. A
   change made outside the app is shown, never fought.
@@ -115,9 +114,10 @@ CORELIQUID_SOCKET=/tmp/coreliquid-mock.sock ./build/debug/src/coreliquid-ui
 ```
 
 `./build.sh --run --mock` does both. The mock reproduces the quirks that matter:
-one command per connection, the 200 ms read timeout, `temp=0` before the first
+one command per connection, the 200 ms limit on a request, `temp=0` before the first
 read, the curve limits. `--old` acts like a daemon without `CAPS`, `--no-curves`
-like one built without curve support. To exercise the error paths: kill it (→ `ENOENT`),
+like one built without curve support, and `--unsaved` like one that can't save a
+change. To exercise the error paths: kill it (→ `ENOENT`),
 `chmod 000` the socket (→ `EACCES`), or `touch` a plain file at the path
 (→ `ECONNREFUSED`).
 

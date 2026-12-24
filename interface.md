@@ -102,24 +102,27 @@ repository don't have it: reinstall the unit to get it.
 | Requests per connection | **exactly one** |
 | Who closes the connection | the daemon, right after sending the answer |
 | Encoding | ASCII, case-sensitive |
-| Max request read | 255 bytes, in a **single** `recv()` |
+| Request | one line ending in `\n`, at most 255 bytes with it |
 | Max answer | < 256 bytes, always one line ending in `\n` |
-| Daemon-side recv/send timeout | 200 ms, armed after `accept()` |
+| Time for the whole request | 200 ms after `accept()` |
 
 Rules that follow from that, and that a client **must** respect:
 
 1. **One command per connection.** Connect → write the command → read until EOF
    → close. Do not keep a session open or pipeline commands: the daemon closes
    the socket after the first answer, and a second write gets `EPIPE`.
-2. **Send the command in a single `write()`, immediately after connecting.**
-   The daemon does one `recv()` with a 200 ms timeout. A command split across
-   two writes, or delayed by more than 200 ms, is silently dropped and the
-   connection is closed with no answer.
-3. **A trailing newline is optional.** The request is truncated at the first
-   `\r` or `\n`; `"STATUS\n"` and `"STATUS"` are equivalent, and anything after
-   the first line is ignored.
-4. **No leading whitespace.** `" STATUS"` is not `STATUS` — it is an unknown
-   command.
+2. **Send the command immediately after connecting.** The daemon waits at most
+   200 ms for the whole request, because it isn't reading the temperature
+   meanwhile. It may arrive in several pieces, but a single `write()` is simplest.
+   Later than that, the connection is closed with no answer.
+3. **End the request with a newline.** `\n` and `\r\n` both work, and anything after
+   the first line is ignored. Without a newline the daemon can't tell a whole
+   request from one that was cut off, so it executes nothing and answers
+   `ERR incomplete request`. A line that is too long is refused as well, with
+   `ERR request too long`. Daemons before version 4 also accepted a request
+   without its newline.
+4. **Exact syntax.** Single spaces between the parts, none before or after, and
+   nothing extra. `" STATUS"` and `"STATUS now"` are unknown commands.
 5. **Serialize your requests.** The daemon handles clients one at a time. With a
    backlog of 4, a burst of concurrent connections from a UI can hit the limit.
    A single request queue in the UI avoids the whole question.
@@ -175,7 +178,14 @@ Once the AIO has answered a speed request, the answer also carries RPM readings:
 ← OK mode=5 temp=42 pump=1694 fan1=1180 fan2=1176 fan3=1181 wbfan=589
 ```
 
-The fields are left out entirely while no reading is available. `pump=0` is a
+While a custom profile is active, `mode` is `3` and `profile` carries its ID. The
+field is absent in every other mode:
+
+```
+← OK mode=3 temp=42 profile=3f2b8c1e-9d4a-4f6b-8e7c-0123456789ab pump=1694 …
+```
+
+The speed fields are left out entirely while no reading is available. `pump=0` is a
 real reading and means the pump is stopped.
 
 The value is refreshed every 2 seconds by the daemon's own loop. Polling faster
@@ -193,71 +203,83 @@ gains you nothing; **1–2 s is the right UI cadence**.
 → MODE 9
 ← ERR unsupported mode 9
 
-→ MODE
-← ERR unknown command
+→ MODE two
+← ERR bad mode
 ```
 
 Applies the cooling mode immediately (HID reports `0x40` then `0x41`), updates
-the value reported by `STATUS` and persists it. Accepted values: `0, 1, 2, 4, 5`,
-plus `3` (CUSTOMIZE) when `CAPS` says `curves=1` and all five zones have a curve
-(otherwise `ERR no curve configured`). Anything else is rejected.
+the value reported by `STATUS` and saves it. Accepted values: `0, 1, 2, 4, 5`.
+Mode `3` can't be set this way, it is entered with [`PROFILE`](#profile-id-radiator-waterblock-pump).
 
-The parser is `sscanf(cmd, "MODE %d")`, so:
+The number is one to three digits without a sign. Anything else after `MODE `,
+trailing junk included, is `ERR bad mode`. The keyword is case-sensitive, and
+`MODE` alone is an unknown command.
 
-- the separator is *any* run of whitespace, **including none**: `MODE 2`,
-  `MODE  2`, `MODE\t2` and even `MODE2` all set mode 2;
-- an explicit sign is accepted: `MODE -1` → `ERR unsupported mode -1`;
-- trailing junk after the number is ignored (`MODE 2 please` → `OK`);
-- the keyword is case-sensitive (`mode 2` → `ERR unknown command`), and any
-  other character between the keyword and the number breaks the match
-  (`MODEX 1` → `ERR unknown command`);
-- a missing or non-numeric argument makes the whole command unrecognised, which
-  is why `MODE` alone answers `ERR unknown command` rather than a mode error.
+#### Answers to a change
 
-Send the canonical `MODE <n>` form; the tolerant cases are documented so you can
-recognise them, not so you rely on them.
+`MODE` and `PROFILE` validate the request, write to the cooler, then save, in that
+order. The answer says how far that got:
 
-**`OK` means "sent", not "applied".** The return value of `hid_write()` is not
-checked, so an unplugged or wedged AIO still answers `OK`. Reconcile against the
-next `STATUS` and, if it matters, against whether the service is still alive.
+| Answer | Meaning |
+| --- | --- |
+| `OK` | active, and kept across restarts and reboots |
+| `OK saved=0` | active, but it couldn't be saved, so a restart brings back the previous choice. Sending the request again retries. |
+| `ERR cooler not connected` | the cooler didn't take it. The previous mode or profile stays active and saved. |
+| any other `ERR` | the request is invalid. Nothing has changed, in memory or on disk. |
+
+"Active" means that the USB writes succeeded. The cooler itself doesn't confirm a
+mode.
 
 ### `CAPS`
 
 ```
 → CAPS
-← OK version=3 modes=0,1,2,4,5 persist=1 curves=0 rpm=1
+← OK version=4 modes=0,1,2,4,5 persist=1 curves=0 rpm=1
 ```
 
-What this daemon supports. `version` goes up when the command set changes.
-`curves=1` is what enables a curve editor, and `rpm=1` means speed readings are
-currently arriving. A daemon that answers `ERR unknown command` predates this
-command: treat it as version 1, mode switching only, nothing persisted.
+What this daemon supports. `version` goes up when the command set changes. `modes`
+lists what `MODE` accepts. `curves=1` means that `PROFILE` works, and `rpm=1` that
+speed readings are currently arriving. A daemon that answers `ERR unknown command`
+predates this command: treat it as version 1, mode switching only, nothing
+persisted.
 
-### `CURVE <zone> <t1>:<d1> … <t7>:<d7>`
+### `PROFILE <id> <radiator> <waterblock> <pump>`
 
 ```
-→ CURVE 4 30:60 40:70 50:75 60:85 70:100 75:100 80:100
+→ PROFILE 3f2b8c1e-9d4a-4f6b-8e7c-0123456789ab 30:25,40:35,50:45,60:60,70:75,75:85,80:100 30:30,40:40,50:50,60:60,70:75,75:85,80:100 30:60,40:70,50:75,60:85,70:100,75:100,80:100
 ← OK
 ```
 
-Stores a curve of exactly seven temperature:duty points. It is persisted, and
-takes effect on the next `MODE 3`. Zones are `0`–`2` radiator fans, `3` waterblock
-fan, `4` pump. The daemon enforces: temperatures strictly ascending within 0–100,
-pump at least 60 %, fans at least 20 %, and a last point of 100 % at 85 °C or
-below. Answers: `ERR bad zone [n]`, `ERR bad curve <reason>`, and
+Applies a custom profile, one line for all of it, and saves it. The longest valid
+request fits the 255-byte limit. See [Answers to a change](#answers-to-a-change).
+
+- `<id>` is 1 to 36 characters from `A-Z a-z 0-9 _ -`. The daemon stores and reports
+  it but gives it no meaning, so use whatever identifies the profile to you.
+- Each curve is exactly seven `temperature:duty` points joined by commas, in °C and
+  percent, as numbers of one to three digits.
+- The radiator curve drives all three radiator fans.
+
+The daemon enforces for every client: temperatures strictly ascending within 0–100,
+pump at least 60 %, fans at least 20 %, nothing above 100 %, and a last point of
+100 % at 85 °C or below.
+
+It is all or nothing: if any part is invalid, the previous mode or profile stays
+active and saved. The reasons are `ERR bad id`, `ERR bad <group> curve <reason>` with
+`radiator`, `waterblock` or `pump` as the group, and
+`ERR bad profile expected an id and 3 curves`. A daemon built without curves answers
+`ERR curves unsupported`.
+
+### `GETPROFILE`
+
+```
+→ GETPROFILE
+← OK id=3f2b8c1e-9d4a-4f6b-8e7c-0123456789ab radiator=30:25,… waterblock=30:30,… pump=30:60,…
+```
+
+The last custom profile that was applied, in the form `PROFILE` takes. It is kept
+while a built-in mode is active, so check `mode` in `STATUS` to know whether it is
+running. `ERR no profile configured` until there is one, and
 `ERR curves unsupported` from a daemon built without curves.
-
-To apply a profile send all five `CURVE` commands, then `MODE 3`. Stop at the
-first refusal and don't send `MODE 3`.
-
-### `GETCURVE <zone>`
-
-```
-→ GETCURVE 4
-← OK zone=4 curve=30:60,40:70,50:75,60:85,70:100,75:100,80:100
-```
-
-`ERR no curve configured` until that zone has one.
 
 ### Anything else
 
@@ -271,13 +293,18 @@ first refusal and don't send `MODE 3`.
 ```
 answer   = "OK" [ SP data ] LF
          | "ERR" SP reason LF
-data     = *( key "=" value SP )                    ; STATUS, CAPS, GETCURVE
-reason   = "unsupported mode " [ "-" ] 1*DIGIT
-         | "unknown command"
-         | "no curve configured"
+data     = *( key "=" value SP )                    ; STATUS, CAPS, GETPROFILE, saved=0
+reason   = "unsupported mode " 1*3DIGIT
+         | "bad mode"
+         | "bad id"
+         | "bad " ( "radiator" | "waterblock" | "pump" ) " curve " text
+         | "bad profile " text
+         | "cooler not connected"
+         | "no profile configured"
          | "curves unsupported"
-         | "bad zone" [ SP [ "-" ] 1*DIGIT ]
-         | "bad curve " text
+         | "unknown command"
+         | "incomplete request"
+         | "request too long"
 ```
 
 Treat any line starting with `OK` as success and anything else as failure. Do
@@ -292,7 +319,7 @@ not hard-code the reason strings beyond showing them to the user.
 | 0 | SILENT | quietest curve |
 | 1 | BALANCE | |
 | 2 | GAME | |
-| 3 | CUSTOMIZE | only with `curves=1` in `CAPS`, otherwise rejected |
+| 3 | CUSTOMIZE | a custom profile, entered with `PROFILE` when `CAPS` says `curves=1` |
 | 4 | DEFAULT | constant speed |
 | 5 | SMART | default of the shipped service unit |
 
@@ -301,7 +328,7 @@ in `pictures/silent.png`, `pictures/balance.png` and `pictures/game.png`. They
 make good tooltips or a detail panel.
 
 Those curves live in the AIO firmware, so the UI can neither read nor edit them.
-Custom curves are a separate set, sent through `CURVE`.
+Custom curves are a separate set, sent through `PROFILE`.
 
 Wire format of custom curves: report `0xD0 0x40` carries duties and `0xD0 0x41`
 temperatures, in five 8-byte blocks (mode, then seven values) starting at byte 2.
@@ -321,8 +348,11 @@ Map each of these to a distinct UI state — they need different user actions.
 | `EACCES` on connect or on the directory | not in the `coreliquid` group, or the group didn't exist when the daemon started | show the `groupadd`/`usermod` commands; check the "not logged in again yet" case |
 | `ECONNREFUSED` | socket file left behind, no listener | daemon was killed; suggest restarting the service |
 | connect/read timeout | daemon wedged, or backlog full | "not responding"; stop polling, back off |
-| EOF with no data | your command arrived later than 200 ms after connect, or was empty | client bug — send the command in one write straight after connect |
-| `ERR unsupported mode n` | mode 3 without curve support, or out of range | should not reach the daemon; validate in the UI |
+| EOF with no data | nothing arrived within 200 ms after connect | client bug — send the command straight after connect |
+| `ERR incomplete request` | the newline was missing or late | client bug — end the command with `\n` |
+| `ERR cooler not connected` | the cooler didn't take the change, the previous choice stays | check the USB connection |
+| `OK saved=0` | the change is active but will be lost on restart | say so; the daemon's log has the reason, often a full disk |
+| `ERR unsupported mode n` | mode 3, or out of range | should not reach the daemon; validate in the UI |
 | socket disappears while running | service stopped, or daemon exited on its own (below) | fall back to the "not running" state, retry periodically |
 
 **Stale sockets are real.** Only `SIGTERM` stops the daemon cleanly (and shutdown
@@ -401,18 +431,27 @@ class CoreLiquid:
 
     def status(self) -> dict:
         answer = self._request("STATUS")
-        mode = re.search(r"mode=(\d+)", answer)
-        temp = re.search(r"temp=(-?\d+)", answer)
+        mode = re.search(r" mode=(\d+)", answer)
+        temp = re.search(r" temp=(-?\d+)", answer)
+        profile = re.search(r" profile=(\S+)", answer)
         return {
             "mode": int(mode.group(1)) if mode else None,
             # temp is 0 until the first sensor read; treat that as "unknown"
             "temp": int(temp.group(1)) if temp else None,
+            # only while a custom profile is active
+            "profile": profile.group(1) if profile else None,
         }
 
-    def set_mode(self, mode: int) -> None:
+    def set_mode(self, mode: int) -> bool:
+        """Returns False if the mode is active but will be lost on a restart."""
         if mode not in MODES:
             raise ValueError(f"unsupported mode {mode}")
-        self._request(f"MODE {mode}")
+        return "saved=0" not in self._request(f"MODE {mode}")
+
+    def set_profile(self, profile_id: str, radiator: str, waterblock: str, pump: str) -> bool:
+        """Curves are "30:60,40:70,..." strings. Returns the same as set_mode()."""
+        answer = self._request(f"PROFILE {profile_id} {radiator} {waterblock} {pump}")
+        return "saved=0" not in answer
 
 
 if __name__ == "__main__":
@@ -507,7 +546,8 @@ access.
 
 #define CONTROL_SOCK "/run/coreliquid/control.sock"
 
-/* Sends one command, stores the answer line in buf.
+/* Sends one command, which must end with a newline, and stores the answer line
+   in buf.
    Returns 0 on success, -errno on failure. */
 int cl_request(const char *cmd, char *buf, size_t size)
 {
@@ -530,7 +570,7 @@ int cl_request(const char *cmd, char *buf, size_t size)
         close(fd);
         return ret;
     }
-    /* One write, straight after connect: the daemon reads once, 200 ms timeout */
+    /* Straight after connect: the daemon waits 200 ms for the whole line */
     if (write(fd, cmd, strlen(cmd)) < 0) {
         ret = -errno;
         close(fd);
@@ -563,7 +603,7 @@ Bash has no `/dev/tcp` equivalent for Unix sockets, so without `socat` or `nc`:
 ```bash
 python3 -c 'import socket,sys
 s=socket.socket(socket.AF_UNIX);s.connect("/run/coreliquid/control.sock")
-s.sendall(sys.argv[1].encode());print(s.recv(256).decode().strip())' STATUS
+s.sendall(sys.argv[1].encode()+b"\n");print(s.recv(256).decode().strip())' STATUS
 ```
 
 ---
@@ -606,15 +646,18 @@ Start/stop/restart requires authorization. Options, best first:
 3. **Don't.** A UI that reports "the service is not running, run
    `sudo systemctl start my_msi_driver`" is a perfectly reasonable v1.
 
-`systemctl reload` is safe on a daemon with `CAPS`: it re-reads the saved mode
+`systemctl reload` is safe on a daemon with `CAPS`: it re-reads the saved state
 and retries the group handover, with the same PID and socket. An older daemon
 dies from it, so use `restart` there.
 
-### 11.2 Persisting the mode
+### 11.2 Persisting the choice
 
-A daemon with `persist=1` in `CAPS` writes any mode set over the socket to
-`/var/lib/coreliquid/mode` and restores it at startup. `-M` is only the fallback
-used when that file is missing or invalid.
+A daemon with `persist=1` in `CAPS` saves whatever `MODE` or `PROFILE` made active
+and restores it at startup. `-M` is only the fallback used when nothing usable is
+saved. It all lives in one file, `/var/lib/coreliquid/state`: the mode, the last
+built-in mode selected, and the last custom profile. That file belongs to the
+daemon, don't read or write it. Daemons before version 4 used the files `mode` and
+`curves` next to it, which are ignored now.
 
 A daemon without `CAPS` keeps the mode in memory only, so on restart it reverts
 to its `-M` value. A UI has to re-apply its choice whenever such a daemon
@@ -636,10 +679,14 @@ All in `src/my_msi_driver.c`:
 | --- | --- |
 | `control_open()` | creates `/run/coreliquid`, binds and `listen()`s, chowns to the `coreliquid` group, sets `0750`/`0660` |
 | `control_execute()` | **the command parser** — add new commands here |
-| `control_serve()` | one `accept` → 200 ms `recv` → answer → `close` |
+| `control_read_request()` | reads one whole line within 200 ms, or refuses it |
+| `control_serve()` | one `accept` → request → answer → `close` |
+| `profile_parse()`, `curve_check()` | everything a custom profile must satisfy |
+| `change_choice()` | writes a mode or profile to the AIO, or puts the previous one back |
+| `state_save()`, `state_load()` | the saved state |
 | `control_poll()` | serves clients during the 2 s gap between temperature reads |
 | `monitor_cpu_temperature()` | the daemon loop; updates `current_temp`, pushes it to the AIO |
-| `set_fan_mode()` | HID reports `0x40`/`0x41` that apply a mode |
+| `set_fan_mode()`, `apply_curves()` | HID reports `0x40`/`0x41` that apply a mode or profile |
 
 Constants worth knowing: `CONTROL_DIR`, `CONTROL_SOCK` and `CONTROL_GROUP` at
 the top of the file.
@@ -653,8 +700,9 @@ existing clients keep working, and keep answers on one line under 256 bytes.
 ## 13. Developing without the hardware
 
 `tools/mock_daemon.py` speaks the exact protocol, including one-command-per-connection,
-the 200 ms read timeout and the curve limits. Run it with `--old` to act like a
-daemon without `CAPS`, or `--no-curves` for one built without curve support.
+the 200 ms limit on a request and the curve limits. Run it with `--old` to act like a
+daemon without `CAPS`, `--no-curves` for one built without curve support, or
+`--unsaved` for one that can't save and answers every change with `OK saved=0`.
 
 Point your client at `/tmp/coreliquid-mock.sock` — make the path a constructor
 argument or an env var (`CORELIQUID_SOCKET`) so switching between mock and real
@@ -676,6 +724,7 @@ To exercise the error paths: kill the mock (→ `ENOENT`), `chmod 000` the socke
       healthy, each with the concrete command that fixes it.
 - [ ] The "in the group but not logged in again yet" case called out separately.
 - [ ] Reconnect with backoff while the daemon is down; never a tight retry loop.
+- [ ] `OK saved=0` shown as a warning: the change is active but will be lost on a restart.
 - [ ] Requests serialized through one queue; never concurrent connections.
 - [ ] Socket path configurable, for the mock and for non-standard installs.
 - [ ] Curve pictures from `pictures/` as tooltips or a detail panel.

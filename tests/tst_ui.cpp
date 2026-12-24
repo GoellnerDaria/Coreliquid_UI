@@ -39,7 +39,7 @@ public:
                         : command == "STATUS"
                         ? QByteArray("OK mode=5 temp=48 pump=1694 fan1=1000 fan2=1001 "
                                      "fan3=1002 wbfan=589")
-                        : QByteArray("OK"));
+                        : change);
                 client->write("\n");
                 client->flush();
                 client->disconnectFromServer();
@@ -49,6 +49,7 @@ public:
     }
 
     QString caps;
+    QByteArray change = "OK"; ///< The answer to MODE and PROFILE
 
 private:
     QLocalServer m_server;
@@ -72,8 +73,8 @@ template<typename T> T *labelWith(QWidget &root, const QString &text)
     return nullptr;
 }
 
-const auto kCapsCurves = QStringLiteral("OK version=3 modes=0,1,2,3,4,5 persist=1 curves=1 rpm=1");
-const auto kCapsPlain = QStringLiteral("OK version=3 modes=0,1,2,4,5 persist=1 curves=0 rpm=0");
+const auto kCapsCurves = QStringLiteral("OK version=4 modes=0,1,2,4,5 persist=1 curves=1 rpm=1");
+const auto kCapsPlain = QStringLiteral("OK version=4 modes=0,1,2,4,5 persist=1 curves=0 rpm=0");
 
 } // namespace
 
@@ -183,6 +184,34 @@ private slots:
         QVERIFY(labelWith<QLabel>(window, QStringLiteral("48 °C")));
         QVERIFY(labelWith<QPushButton>(window, QStringLiteral("Apply"))->isEnabled());
         grab(window, "plain");
+    }
+
+    void changeTheDriverCouldNotSaveIsExplained()
+    {
+        Daemon daemon(sock(), kCapsPlain);
+        daemon.change = "OK saved=0";
+        DriverClient client(sock());
+        DriverState state(&client);
+        ServiceControl service;
+        ProfileStore store(m_dir.filePath(QStringLiteral("d.ini")));
+        ProfileController controller(&state, &store);
+        MainWindow window(&state, &service, &store, &controller);
+        window.show();
+        QSignalSpy connected(&state, &DriverState::reconnected);
+        state.start();
+        QTRY_COMPARE_WITH_TIMEOUT(connected.size(), 1, 3000);
+
+        const QString notice = QStringLiteral("could not save it");
+        controller.apply(builtinProfileId(Mode::Smart));
+        QTRY_VERIFY_WITH_TIMEOUT(labelWith<QLabel>(window, notice), 3000);
+        QVERIFY(labelWith<QLabel>(window, notice)->isVisible());
+        grab(window, "unsaved");
+
+        // Applying again, from the tray for instance, settles it
+        daemon.change = "OK";
+        controller.apply(builtinProfileId(Mode::Smart));
+        QTRY_VERIFY_WITH_TIMEOUT(!controller.isApplying(), 3000);
+        QVERIFY(!labelWith<QLabel>(window, notice));
     }
 
     void withCurveSupportEditorIsShown()

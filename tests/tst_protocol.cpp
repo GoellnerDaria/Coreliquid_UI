@@ -29,6 +29,23 @@ private slots:
         QCOMPARE(modeCommand(Mode::Silent), QStringLiteral("MODE 0"));
     }
 
+    void profileCommandFitsTheDaemonsLimit()
+    {
+        Curve widest;
+        for (CurvePoint &point : widest)
+            point = {100, 100};
+        const QString command = profileCommand(QString(36, QLatin1Char('x')), {widest, widest, widest});
+        QVERIFY(command.size() + 1 <= 255); // with its newline
+    }
+
+    void unsavedIsOnlyReadFromASuccessfulAnswer()
+    {
+        QVERIFY(isUnsaved(QStringLiteral("OK saved=0")));
+        QVERIFY(!isUnsaved(QStringLiteral("OK")));
+        QVERIFY(!isUnsaved(QStringLiteral("OK saved=1")));
+        QVERIFY(!isUnsaved(QStringLiteral("ERR saved=0")));
+    }
+
     void statusParsesKnownFields()
     {
         const auto status = parseStatus(QStringLiteral("OK mode=5 temp=42"));
@@ -80,9 +97,9 @@ private slots:
     void capsParsesFlagsAndModes()
     {
         const DriverCaps caps =
-            parseCaps(QStringLiteral("OK version=3 modes=0,1,2,3,4,5 persist=1 curves=1 rpm=0"));
-        QCOMPARE(caps.version, 3);
-        QVERIFY(caps.modes.contains(Mode::Customize));
+            parseCaps(QStringLiteral("OK version=4 modes=0,1,2,4,5 persist=1 curves=1 rpm=0"));
+        QCOMPARE(caps.version, 4);
+        QCOMPARE(caps.modes, settableModes());
         QVERIFY(caps.persist);
         QVERIFY(caps.curves);
         QVERIFY(!caps.rpm);
