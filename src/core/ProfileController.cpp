@@ -74,7 +74,8 @@ void ProfileController::startApplying(const Profile &profile, bool justSaved)
 {
     const QString reason = cannotApplyReason(profile);
     if (!reason.isEmpty()) {
-        emit applyFailed(profile.name, reason, justSaved);
+        emit applyFailed(profile.name, reason, justSaved,
+            m_driver->isConnected() ? FailureCause::Other : FailureCause::DriverLost);
         return;
     }
 
@@ -101,7 +102,7 @@ void ProfileController::finishApplying(
             emit notSavedByDriver(profile.name);
     }
     else {
-        emit applyFailed(profile.name, result.error, justSaved);
+        emit applyFailed(profile.name, result.error, justSaved, result.cause);
     }
 
     const bool savedMeanwhile = m_savedMeanwhile.contains(lastActiveId());

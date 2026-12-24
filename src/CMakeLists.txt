@@ -76,7 +76,9 @@ add_library(coreliquid_widgets STATIC
         ui/Theme.cpp
         ui/Theme.h
         ui/TrayController.cpp
-        ui/TrayController.h)
+        ui/TrayController.h
+        ui/TrayIcon.cpp
+        ui/TrayIcon.h)
 
 target_compile_definitions(coreliquid_widgets PRIVATE QT_NO_CAST_FROM_ASCII)
 target_link_libraries(coreliquid_widgets

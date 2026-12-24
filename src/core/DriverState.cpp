@@ -4,9 +4,10 @@
 
 namespace coreliquid {
 
-DriverState::DriverState(DriverClient *client, QObject *parent)
+DriverState::DriverState(DriverClient *client, const PollIntervals &intervals, QObject *parent)
     : QObject(parent)
     , m_client(client)
+    , m_intervals(intervals)
     , m_health(describeHealth(Health::Connecting))
 {
     m_timer.setSingleShot(true);
@@ -15,7 +16,17 @@ DriverState::DriverState(DriverClient *client, QObject *parent)
 
 void DriverState::start()
 {
-    poll();
+    m_started = true;
+    pollNow();
+}
+
+void DriverState::setWatched(bool watched)
+{
+    if (m_watched == watched)
+        return;
+    m_watched = watched;
+    if (watched && m_started)
+        pollNow();
 }
 
 void DriverState::pollNow()
@@ -40,7 +51,7 @@ void DriverState::poll()
     });
 }
 
-void DriverState::finishPoll(std::chrono::milliseconds nextDelay)
+void DriverState::finishPoll()
 {
     m_pollInFlight = false;
     if (m_pollAgain) {
@@ -48,7 +59,9 @@ void DriverState::finishPoll(std::chrono::milliseconds nextDelay)
         poll();
     }
     else {
-        m_timer.start(nextDelay);
+        m_timer.start(!m_watched ? m_intervals.unwatched
+                : m_failing      ? m_intervals.backoff
+                                 : m_intervals.watched);
     }
 }
 
@@ -64,7 +77,7 @@ void DriverState::handleStatus(const DriverReply &reply)
             [this](const DriverReply &capsReply) { handleCaps(capsReply); });
         return;
     }
-    finishPoll(kPollInterval);
+    finishPoll();
     emit statusChanged();
 }
 
@@ -79,19 +92,27 @@ void DriverState::handleCaps(const DriverReply &reply)
     const bool changed = caps != m_caps;
     m_caps = caps;
     m_failing = false;
-    finishPoll(kPollInterval);
+    finishPoll();
     setHealth(m_caps.isOutdated() ? Health::DriverOutdated : Health::Healthy);
     if (changed)
         emit capsChanged();
     emit statusChanged();
 }
 
+Health DriverState::classify(TransportError error) const
+{
+    // Looking the group up can go as far as a directory server, so not on every failed poll
+    const GroupState group
+        = error == TransportError::AccessDenied ? queryGroupState() : GroupState::Member;
+    return classifyFailure(error, group, m_unit);
+}
+
 void DriverState::handleFailure(const DriverReply &reply)
 {
     m_lastError = reply.error;
     m_failing = true;
-    setHealth(classifyFailure(reply.error, queryGroupState(), m_unit));
-    finishPoll(kBackoffInterval);
+    setHealth(classify(reply.error));
+    finishPoll();
     emit pollFailed();
 }
 
@@ -99,7 +120,7 @@ void DriverState::setUnitState(UnitState state)
 {
     m_unit = state;
     if (m_failing)
-        setHealth(classifyFailure(m_lastError, queryGroupState(), m_unit));
+        setHealth(classify(m_lastError));
 }
 
 void DriverState::setHealth(Health health)
@@ -113,7 +134,7 @@ void DriverState::setHealth(Health health)
 QString DriverState::describeError(const DriverReply &reply) const
 {
     if (reply.error != TransportError::None)
-        return describeHealth(classifyFailure(reply.error, queryGroupState(), m_unit)).title;
+        return describeHealth(classify(reply.error)).title;
     return reply.answer.startsWith(QLatin1String("ERR ")) ? reply.answer.mid(4) : reply.answer;
 }
 
@@ -146,6 +167,10 @@ void DriverState::sendChange(const QString &command, const DriverStatus &outcome
         }
         else {
             result.error = describeError(reply);
+            if (reply.error != TransportError::None)
+                result.cause = FailureCause::DriverLost;
+            else if (isCoolerGone(reply.answer))
+                result.cause = FailureCause::CoolerGone;
         }
         done(result);
         pollNow();

@@ -36,11 +36,15 @@ signals:
 
 protected:
     void closeEvent(QCloseEvent *event) override;
+    bool event(QEvent *event) override;
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
+    void updateWatched();
     void followOutcomes(DriverState *driver, ServiceControl *service, ProfileStore *store,
         ProfileDrafts *drafts, ProfileController *controller);
 
+    DriverState *m_driver;
     ProblemArea *m_problems;
     SettingsButton *m_settings;
     ProfilePage *m_page;

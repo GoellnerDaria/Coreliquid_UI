@@ -192,10 +192,13 @@ field is absent in every other mode:
 
 The speed fields are left out entirely while no reading is available, which includes
 the whole time the cooler is disconnected. `pump=0` is a real reading and means the
-pump is stopped.
+pump is stopped. A single one can be a glitch: the UI raises the alarm after three in a
+row. The daemon asks the cooler once per cycle, so polls closer together than that can show
+the same reading again and shouldn't be counted separately.
 
 The value is refreshed every 2 seconds by the daemon's own loop. Polling faster
-gains you nothing; **1–2 s is the right UI cadence**.
+gains you nothing; **1–2 s is the right UI cadence** while the readings are on screen, and
+about 10 s is enough while they aren't.
 
 #### Cooler disconnected
 
@@ -398,6 +401,7 @@ Map each of these to a distinct UI state — they need different user actions.
 | EOF with no data | nothing arrived within 200 ms after connect | client bug — send the command straight after connect |
 | `ERR incomplete request` | the newline was missing or late | client bug — end the command with `\n` |
 | `aio=0` in `STATUS` | the cooler is disconnected or refuses writes; the daemon keeps retrying | check the USB connection, for as long as it lasts |
+| `pump=0` in `STATUS`, three times in a row | the pump is stopped | urgent: shut down and check the cooler |
 | `ERR cooler not connected` | the same, noticed by a change; the previous choice stays | check the USB connection |
 | `sensor=0` in `STATUS` | the CPU temperature can't be read; the cooler runs as if the CPU were hot, and the daemon keeps trying | explain why it is loud, for as long as it lasts |
 | `OK saved=0` | the change is active but will be lost on restart | say so; the daemon's log has the reason, often a full disk |
@@ -770,9 +774,10 @@ with `version=3`, `--no-curves` for one built without curve support, or
 `--unsaved` for one that can't save and answers every change with `OK saved=0`.
 
 `--no-cooler` starts it with the cooler disconnected, and `--no-sensor` without a CPU
-temperature. To change that while the mock runs, send it `MOCK aio=0` or `MOCK sensor=0`,
-and the same with `1` to repair it. Only the mock knows this command. It reports
-`sensor=0` at once, where the daemon first takes three failed readings.
+temperature, and `--no-pump` with a stopped pump, `pump=0`. To change that while the mock
+runs, send it `MOCK aio=0`, `MOCK sensor=0` or `MOCK pump=0`, and the same with `1` to repair
+it. Only the mock knows this command. It reports `sensor=0` at once, where the daemon first
+takes three failed readings.
 
 Point your client at `/tmp/coreliquid-mock.sock` — make the path a constructor
 argument or an env var (`CORELIQUID_SOCKET`) so switching between mock and real
@@ -800,6 +805,8 @@ To exercise the error paths: kill the mock (→ `ENOENT`), `chmod 000` the socke
 - [ ] Reconnect with backoff while the daemon is down; never a tight retry loop.
 - [ ] `aio=0` shown for as long as it lasts, with one notification per occurrence.
 - [ ] `sensor=0` shown the same way, with the reason why the cooler is loud.
+- [ ] Three `pump=0` in a row, from different cycles, shown as urgent and above all else.
+- [ ] Fewer polls while nobody can see the readings, and one at once when that changes.
 - [ ] `OK saved=0` shown as a warning: the change is active but will be lost on a restart.
 - [ ] Requests serialized through one queue; never concurrent connections.
 - [ ] Socket path configurable, for the mock and for non-standard installs.

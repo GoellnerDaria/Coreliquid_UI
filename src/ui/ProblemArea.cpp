@@ -50,7 +50,8 @@ void ProblemArea::refreshProblems()
     for (Problem problem : m_problems->current()) {
         auto *banner = new ErrorBanner(this);
         banner->showProblem(problem);
-        m_layout->insertWidget(m_layout->indexOf(m_notice), banner);
+        const bool urgent = describeProblem(problem).severity == Severity::Urgent;
+        m_layout->insertWidget(m_layout->indexOf(urgent ? m_banner : m_notice), banner);
         m_problemBanners << banner;
     }
     updateVisibility();

@@ -1,11 +1,10 @@
 #include "ui/TrayController.h"
 
-#include "core/DriverState.h"
-#include "core/Problems.h"
 #include "core/ProfileController.h"
 #include "core/ProfileDrafts.h"
 #include "core/ProfileStore.h"
 #include "ui/Outcomes.h"
+#include "ui/TrayIcon.h"
 
 #include <QActionGroup>
 #include <QGuiApplication>
@@ -22,7 +21,6 @@ TrayController::TrayController(DriverState *driver, ProfileStore *store, Profile
     , m_controller(controller)
     , m_problems(problems)
 {
-    m_icon.setIcon(QGuiApplication::windowIcon());
     m_icon.setContextMenu(&m_menu);
     connect(&m_icon, &QSystemTrayIcon::activated, this,
         [this](QSystemTrayIcon::ActivationReason reason) {
@@ -30,37 +28,70 @@ TrayController::TrayController(DriverState *driver, ProfileStore *store, Profile
                 emit showWindowRequested();
         });
 
-    connect(driver, &DriverState::statusChanged, this, &TrayController::refreshToolTip);
-    connect(driver, &DriverState::healthChanged, this, &TrayController::onHealthChanged);
+    connect(driver, &DriverState::statusChanged, this, &TrayController::onStatus);
+    connect(driver, &DriverState::healthChanged, this, [this] {
+        refreshIcon();
+        rebuildMenu();
+    });
     connect(driver, &DriverState::capsChanged, this, &TrayController::rebuildMenu);
     connect(store, &ProfileStore::changed, this, &TrayController::rebuildMenu);
     connect(drafts, &ProfileDrafts::idsChanged, this, &TrayController::rebuildMenu);
     connect(controller, &ProfileController::stateChanged, this, [this] {
-        refreshToolTip();
+        refreshIcon();
         rebuildMenu();
     });
-    connect(controller, &ProfileController::applyFailed, this,
-        [this](const QString &name, const QString &reason, bool justSaved) {
-            notify(applyFailedTitle(name, justSaved), reason);
-        });
+    connect(controller, &ProfileController::applyFailed, this, &TrayController::onApplyFailed);
     connect(problems, &ProblemMonitor::changed, this, [this] {
-        refreshToolTip();
+        refreshIcon();
         rebuildMenu();
     });
     connect(problems, &ProblemMonitor::occurred, this, [this](Problem problem) {
+        if (problem == Problem::CoolerDisconnected && m_toldCoolerGone)
+            return;
         const ProblemReport report = describeProblem(problem);
-        notify(report.title, report.message);
+        notify(report.title, report.message, report.severity);
+    });
+    connect(problems, &ProblemMonitor::driverLost, this, [this] {
+        const HealthReport &report = m_driver->health();
+        if (!m_toldLost)
+            notify(report.title, report.message, report.severity);
     });
 
     rebuildMenu();
-    refreshToolTip();
+    refreshIcon();
     m_icon.show();
 }
 
-void TrayController::notify(const QString &title, const QString &message)
+void TrayController::notify(const QString &title, const QString &message, Severity severity)
 {
-    m_icon.showMessage(title, message, QSystemTrayIcon::Warning);
+    constexpr int kUntilDismissed = 0;
+    constexpr int kShownMs = 10000;
+    if (severity == Severity::Urgent)
+        m_icon.showMessage(title, message, QSystemTrayIcon::Critical, kUntilDismissed);
+    else
+        m_icon.showMessage(title, message, QSystemTrayIcon::Warning, kShownMs);
     emit notified(title);
+}
+
+void TrayController::onApplyFailed(
+    const QString &name, const QString &reason, bool justSaved, FailureCause cause)
+{
+    // A profile isn't sent to a cooler known to be gone, so that was found, and told, meanwhile
+    if (cause == FailureCause::CoolerGone
+        && m_problems->current().contains(Problem::CoolerDisconnected))
+        return;
+    // The next poll finds the same thing, which must not be told twice either
+    m_toldLost = m_toldLost || cause == FailureCause::DriverLost;
+    m_toldCoolerGone = m_toldCoolerGone || cause == FailureCause::CoolerGone;
+    notify(applyFailedTitle(name, justSaved), reason, Severity::Warning);
+}
+
+void TrayController::onStatus()
+{
+    m_toldLost = false;
+    if (m_driver->status()->coolerConnected)
+        m_toldCoolerGone = false;
+    refreshIcon();
 }
 
 void TrayController::rebuildMenu()
@@ -87,36 +118,33 @@ void TrayController::rebuildMenu()
     m_menu.addAction(tr("Quit"), this, &TrayController::quitRequested);
 }
 
-void TrayController::refreshToolTip()
+void TrayController::refreshIcon()
 {
-    const std::optional<DriverStatus> &status = m_driver->status();
-    if (!m_driver->isConnected() || !status) {
-        m_icon.setToolTip(m_driver->health().title);
-        return;
+    std::optional<Severity> severity;
+    if (!m_problems->current().isEmpty())
+        severity = describeProblem(m_problems->current().first()).severity;
+    else if (m_driver->health().isProblem())
+        severity = m_driver->health().severity;
+    // Each change goes to the desktop over D-Bus, and most polls change nothing
+    if (severity != m_shown || m_icon.icon().isNull()) {
+        m_shown = severity;
+        const QIcon app = QGuiApplication::windowIcon();
+        m_icon.setIcon(severity ? trayProblemIcon(app, *severity) : app);
     }
-    if (!m_problems->current().isEmpty()) {
-        m_icon.setToolTip(
-            tr("CoreLiquid: %1").arg(describeProblem(m_problems->current().first()).title));
-        return;
-    }
-    const QString name = m_controller->activeName();
-    m_icon.setToolTip(status->temperature
-            ? tr("CoreLiquid: %1 °C, %2").arg(*status->temperature).arg(name)
-            : tr("CoreLiquid: %1").arg(name));
+    if (const QString text = toolTip(); text != m_icon.toolTip())
+        m_icon.setToolTip(text);
 }
 
-void TrayController::onHealthChanged()
+QString TrayController::toolTip() const
 {
-    refreshToolTip();
-    rebuildMenu();
-
-    const HealthReport &report = m_driver->health();
-    // An old driver still cools and answers: the window says so, that is enough
-    const bool isProblem = report.health != Health::Healthy && report.health != Health::Connecting
-        && report.health != Health::DriverOutdated;
-    if (isProblem && report.health != m_notifiedHealth)
-        notify(report.title, report.message);
-    m_notifiedHealth = report.health;
+    if (!m_problems->current().isEmpty())
+        return tr("CoreLiquid: %1").arg(describeProblem(m_problems->current().first()).title);
+    const std::optional<DriverStatus> &status = m_driver->status();
+    if (m_driver->health().isProblem() || !m_driver->isConnected() || !status)
+        return tr("CoreLiquid: %1").arg(m_driver->health().title);
+    const QString name = m_controller->activeName();
+    return status->temperature ? tr("CoreLiquid: %1 °C, %2").arg(*status->temperature).arg(name)
+                               : tr("CoreLiquid: %1").arg(name);
 }
 
 } // namespace coreliquid

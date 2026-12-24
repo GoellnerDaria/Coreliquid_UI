@@ -6,6 +6,8 @@
 #include "core/Problems.h"
 
 #include <QFrame>
+#include <QTimer>
+#include <QUrl>
 
 class QLabel;
 class QLineEdit;
@@ -33,12 +35,19 @@ signals:
 
 private:
     void setSeverity(Severity severity);
+    void setCommand(const QString &command);
+    void copyCommand();
+    void showCopied(bool copied);
 
     GlyphLabel *m_icon;
     QLabel *m_title;
     QLabel *m_message;
     QWidget *m_commandRow;
     QLineEdit *m_command;
+    QPushButton *m_copy;
+    QTimer m_copied; ///< Runs while the button says that it has copied
+    QPushButton *m_help;
+    QUrl m_helpUrl;
     QPushButton *m_start;
     QPushButton *m_restart;
 };

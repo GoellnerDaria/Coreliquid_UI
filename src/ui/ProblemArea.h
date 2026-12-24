@@ -1,7 +1,8 @@
 #pragma once
 
-// Everything wrong right now, for as long as it lasts: the driver's state first, then
-// what is wrong with the cooling, then what came of the last thing the user did.
+// Everything wrong right now, for as long as it lasts: danger to the hardware first, then
+// the driver's state, then what else is wrong with the cooling, then what came of the last
+// thing the user did.
 
 #include <QVector>
 #include <QWidget>

@@ -263,6 +263,44 @@ private slots:
         QCOMPARE(state.health().health, Health::ServiceFailed);
     }
 
+    void pollsLessWhileNobodyIsLooking_data()
+    {
+        QTest::addColumn<bool>("reachable");
+        QTest::newRow("answering driver") << true;
+        QTest::newRow("no driver") << false;
+    }
+
+    void pollsLessWhileNobodyIsLooking()
+    {
+        QFETCH(bool, reachable);
+        std::unique_ptr<FakeDaemon> daemon;
+        if (reachable)
+            daemon = std::make_unique<FakeDaemon>(sock());
+        DriverClient client(reachable ? sock() : m_dir.filePath(QStringLiteral("absent.sock")));
+        DriverState state(&client, { .watched = 30ms, .unwatched = 700ms, .backoff = 60ms });
+        QSignalSpy polled(
+            &state, reachable ? &DriverState::statusChanged : &DriverState::pollFailed);
+        state.setWatched(false);
+        state.setWatched(true);
+        QTest::qWait(50);
+        QCOMPARE(polled.size(), 0); // not before it is started
+
+        state.start();
+        QTRY_VERIFY_WITH_TIMEOUT(polled.size() >= 4, 2000);
+
+        state.setWatched(false);
+        QTest::qWait(150); // the poll that was due
+        polled.clear();
+        QTest::qWait(400);
+        QVERIFY2(polled.size() <= 1, qPrintable(QString::number(polled.size())));
+
+        // At once, not when the long interval ends
+        polled.clear();
+        state.setWatched(true);
+        QTRY_VERIFY_WITH_TIMEOUT(polled.size() >= 1, 200);
+        QTRY_VERIFY_WITH_TIMEOUT(polled.size() >= 4, 2000);
+    }
+
     void readsRealUnitState()
     {
         // Needs a machine with the service installed, so it's opt-in

@@ -36,6 +36,8 @@ struct Colors {
     QColor criticalFill;
     QColor warning;
     QColor warningFill;
+    QColor urgentFill; ///< The background of onUrgent, for danger to the hardware
+    QColor onUrgent;
 };
 
 const Colors &lightColors();

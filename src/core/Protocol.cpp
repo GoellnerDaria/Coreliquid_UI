@@ -144,6 +144,11 @@ bool isUnsaved(const QString &answer)
     return answer.startsWith(QLatin1String("OK")) && intField(answer, QStringLiteral("saved")) == 0;
 }
 
+bool isCoolerGone(const QString &answer)
+{
+    return answer == QLatin1String("ERR cooler not connected");
+}
+
 QString socketPath()
 {
     const QByteArray fromEnv = qgetenv(kSocketPathEnvVar);

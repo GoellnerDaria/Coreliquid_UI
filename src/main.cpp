@@ -14,10 +14,17 @@
 
 #include <QApplication>
 #include <QCommandLineParser>
+#include <QEventLoop>
 #include <QIcon>
 #include <QSystemTrayIcon>
 
 using namespace coreliquid;
+
+namespace {
+
+constexpr std::chrono::seconds kLongestWaitForTray { 10 };
+
+} // namespace
 
 int main(int argc, char *argv[])
 {
@@ -42,6 +49,17 @@ int main(int argc, char *argv[])
     SingleInstance instance(defaultInstanceName());
     if (!instance.claim())
         return 0;
+
+    // Opening the window is for when there is no tray, not for when it is a little late
+    bool startHidden = parser.isSet(minimized);
+    if (startHidden) {
+        QEventLoop loop;
+        QObject::connect(&instance, &SingleInstance::showRequested, &loop, [&] {
+            startHidden = false;
+            loop.quit();
+        });
+        waitForTray(loop, kLongestWaitForTray);
+    }
 
     const Theme theme;
     DriverClient client;
@@ -69,7 +87,7 @@ int main(int argc, char *argv[])
         &quit, &QuitController::confirmed, &app, [] { QCoreApplication::exit(); },
         Qt::QueuedConnection);
 
-    if (!parser.isSet(minimized) || !QSystemTrayIcon::isSystemTrayAvailable())
+    if (!startHidden || !QSystemTrayIcon::isSystemTrayAvailable())
         window.show();
 
     driver.start();

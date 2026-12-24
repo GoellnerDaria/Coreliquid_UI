@@ -38,6 +38,7 @@ enum class GroupState {
 enum class Severity {
     Warning, ///< Something is limited, the cooler is fine
     Critical, ///< The cooler can't be controlled
+    Urgent, ///< The hardware is in danger
 };
 
 struct HealthReport {
@@ -46,8 +47,11 @@ struct HealthReport {
     QString title;
     QString message;
     QString fixCommand; ///< Empty when there is nothing to run
+    QString helpUrl; ///< Installation instructions. Empty when they wouldn't help.
     bool canStart = false; ///< Offer to start the service
     bool canRestart = false; ///< Offer to restart the service
+
+    bool isProblem() const { return health != Health::Healthy && health != Health::Connecting; }
 };
 
 /// Group state from the facts: does the group exist, does this process have

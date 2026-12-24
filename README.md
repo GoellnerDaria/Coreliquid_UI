@@ -59,6 +59,46 @@ the readings, but asks for an update and can't switch profiles. Custom curves al
 need a driver built with curve support. Without it the built-in modes still work, and
 custom profiles can be looked at but not changed, with the reason in the window.
 
+## When something is wrong
+
+Every problem is shown at the top of the window for as long as it lasts, with its fix:
+
+| Problem | What the window offers |
+| --- | --- |
+| Driver not installed, or too old | A link to the [installation instructions](https://github.com/GoellnerDaria/coreliquid_driver_controll_sockets#readme) |
+| Driver not running | **Start service**, or `sudo systemctl start my_msi_driver` |
+| Driver failed, not responding, or gone without cleaning up | **Restart service**, or a command to copy |
+| You are not in the `coreliquid` group | The command to copy, `sudo usermod -aG coreliquid $USER`. Log out and back in afterwards. |
+| The group doesn't exist | `sudo groupadd -f coreliquid && sudo usermod -aG coreliquid $USER`, then log out and back in |
+| In the group, but not logged in again | Log out and back in. If that isn't enough, restart the computer. |
+| Cooler disconnected | Check its USB cable. The driver keeps trying. |
+| CPU temperature can't be read | The reason why the cooler is loud |
+| **Pump stopped** | Shut down and check the cooler. This one comes before all others. |
+| Profile not applied, or not saved by the driver | The reason |
+
+The app never runs as root. Starting the service asks for your password through the desktop.
+
+The pump counts as stopped after three readings of 0 in a row, which takes about 6 seconds
+with the window open and up to 30 seconds otherwise.
+
+While there is a problem with the driver or the cooler, the tray icon carries a warning
+sign and its tooltip names the problem. A desktop notification comes only when the driver is
+lost, the cooler is disconnected, the CPU temperature can't be read, the pump has stopped or
+a profile couldn't be applied, and only once each time that happens. The driver counts as
+lost when it hasn't answered for about 10 seconds, so a restart or an update of it stays quiet.
+
+## In the background
+
+Closing the window leaves the app in the tray, unless “Keep running in the tray” is off or
+the desktop has no tray. “Start at login” is off at first. It starts the app hidden in the
+tray, and opens the window only if there is still no tray after 10 seconds. The login entry
+is `~/.config/autostart/coreliquid-ui.desktop` and names the program that was running when
+you switched it on, so switch it off and on again after moving or installing the app.
+Starting the app a second time shows the window.
+
+The driver is asked every 2 seconds while the window can be seen, every 10 seconds while it
+is closed or minimised, and at once when it opens.
+
 ---
 
 ## Quick start
@@ -101,19 +141,19 @@ src/
     DriverClient      one QLocalSocket request per connection, through a single queue
     DriverState       polls STATUS, learns CAPS, works out health
     Diagnostics       socket failure -> what is wrong and how to fix it
-    Problems          what is wrong with the cooling while the driver answers
+    Problems          what is wrong with the cooling while the driver answers, and what is news
     Readings          the live readings as text, “—” for a missing one
     ServiceControl    systemd over D-Bus, so polkit prompts correctly
     ProfileStore      built-in and custom profiles, in QSettings
     ProfileDrafts     unsaved changes to custom profiles, only in memory
     ProfileController saves and applies profiles, names what the daemon reports as active
-    Session           whether the desktop session is ending
+    Session           waits for the tray at login, knows whether the session is ending
     SingleInstance    a second launch shows the first window
     Autostart         the start-at-login entry
   ui/
     MainWindow        puts the parts below together
     ProblemArea       what is wrong right now, one ErrorBanner each
-    ErrorBanner       one problem, the fix, the Start/Restart buttons
+    ErrorBanner       one problem, the fix, the buttons to copy, start or restart
     StatusStrip       live readings and the active profile
     ActiveNote        the running profile is unknown, or not as saved
     ProfileList       the profiles to choose from
@@ -128,6 +168,7 @@ src/
     Glyph             the few symbols, drawn in the current colours
     ElidedLabel       a name that ends in “…” where there is no room
     TrayController    tray icon, quick switch, notifications
+    TrayIcon          the icon with a warning sign over it
 tests/                QtTest; one executable per test file
 tools/
   mock_daemon.py      fake daemon speaking the real protocol
@@ -145,8 +186,9 @@ design rather than just the code:
 
 - **One command per connection**, one line sent straight after `connect()`. The daemon answers once and hangs up. Never pipeline, never keep
   a session open, never open concurrent connections.
-- **No push channel.** Live temperature means polling `STATUS` every 1–2 s.
-  Polling faster gains nothing — the daemon only reads the sensor every 2 s.
+- **No push channel.** Live temperature means polling `STATUS` every 2 s, and every 10 s
+  while nobody can see it. `MainWindow` tells `DriverState` which it is. Polling faster
+  gains nothing — the daemon only reads the sensor every 2 s.
 - **Never block the UI thread on the socket.** `QLocalSocket` is used
   asynchronously, so no worker thread is needed.
 - **`temp=0` means "no reading"**, not 0 °C. Render it as "—".
@@ -173,6 +215,9 @@ design rather than just the code:
 - **`sensor=0` means the CPU temperature can't be read.** The daemon then runs the
   cooler as if the CPU were hot, and the window explains why it is loud, again with one
   notification per occurrence. Applying still works.
+- **`pump=0` is a real reading**, and three in a row mean that the pump has stopped. Extra
+  polls, as after applying a profile, can show the same reading again, so polls less than
+  1.5 seconds apart count as one. `fan1=0` and `wbfan=0` raise no alarm.
 
 `interface.md` section 14 is the acceptance checklist for the UI.
 
@@ -210,12 +255,14 @@ one command per connection, the 200 ms limit on a request, `temp=0` before the f
 read, the curve limits. `--old` acts like a daemon without `CAPS`, `--v3` like the
 last one before `PROFILE`, with `version=3` in `CAPS`, `--no-curves`
 like one built without curve support, and `--unsaved` like one that can't save a
-change. `--no-cooler` starts with the cooler disconnected, and `--no-sensor`
-without a CPU temperature. To change either while the mock runs:
+change. `--no-cooler` starts with the cooler disconnected, `--no-sensor`
+without a CPU temperature, and `--no-pump` with a stopped pump. To change these while the
+mock runs:
 
 ```bash
 echo MOCK aio=0 | nc -U /tmp/coreliquid-mock.sock       # aio=1 to plug it in
 echo MOCK sensor=0 | nc -U /tmp/coreliquid-mock.sock    # sensor=1 to repair it
+echo MOCK pump=0 | nc -U /tmp/coreliquid-mock.sock      # pump=1 to start it again
 ```
 
 To exercise the error paths: kill it (→ `ENOENT`),

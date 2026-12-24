@@ -20,8 +20,10 @@ namespace {
 QFrame[tone] { border: 1px solid @border; border-radius: 10px; background: @card; }
 QFrame[tone="warning"] { border-color: @warning; background: @warningFill; }
 QFrame[tone="critical"] { border-color: @critical; background: @criticalFill; }
+QFrame[tone="urgent"] { border-color: @critical; background: @urgentFill; }
 
 QLabel { color: @text; background: transparent; }
+QFrame[tone="urgent"] QLabel { color: @onUrgent; }
 QLabel[caption="true"] { color: @mutedText; }
 
 QPushButton, QToolButton {
@@ -116,6 +118,8 @@ const Colors &lightColors()
         .criticalFill = 0xfdecea,
         .warning = 0x9a5b00,
         .warningFill = 0xfdf3dc,
+        .urgentFill = 0xb42318,
+        .onUrgent = 0xffffff,
     };
     return colors;
 }
@@ -141,6 +145,8 @@ const Colors &darkColors()
         .criticalFill = 0x3a1f1f,
         .warning = 0xf5b94a,
         .warningFill = 0x382c14,
+        .urgentFill = 0xb42318,
+        .onUrgent = 0xffffff,
     };
     return colors;
 }
@@ -197,6 +203,8 @@ QString styleSheetFor(const Colors &colors)
         { QStringLiteral("criticalFill"), colors.criticalFill },
         { QStringLiteral("warning"), colors.warning },
         { QStringLiteral("warningFill"), colors.warningFill },
+        { QStringLiteral("urgentFill"), colors.urgentFill },
+        { QStringLiteral("onUrgent"), colors.onUrgent },
     };
     static const QRegularExpression name(QStringLiteral("@(\\w+)"));
     QString sheet;

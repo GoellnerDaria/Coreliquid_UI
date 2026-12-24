@@ -20,6 +20,8 @@
 #include <QAccessible>
 #include <QAction>
 #include <QApplication>
+#include <QClipboard>
+#include <QDesktopServices>
 #include <QDialog>
 #include <QFile>
 #include <QLabel>
@@ -36,7 +38,6 @@
 #include <QSettings>
 #include <QSignalSpy>
 #include <QSpinBox>
-#include <QStandardPaths>
 #include <QStyleHints>
 #include <QTemporaryDir>
 #include <QTest>
@@ -48,6 +49,7 @@
 #include <memory>
 
 using namespace coreliquid;
+using namespace std::chrono_literals;
 
 namespace {
 
@@ -62,6 +64,8 @@ public:
             QLocalSocket *client = m_server.nextPendingConnection();
             connect(client, &QLocalSocket::readyRead, this, [this, client] {
                 const QByteArray command = client->readAll().trimmed();
+                if (command == "STATUS")
+                    ++polls;
                 if (command.startsWith("PROFILE ") || command.startsWith("MODE "))
                     changes << command;
                 if (command.startsWith("PROFILE ") && change.startsWith("OK"))
@@ -84,6 +88,10 @@ public:
     QByteArray speeds = " pump=1694 fan1=1000 fan2=1001 fan3=1002 wbfan=589";
     QByteArray stored = "ERR no profile configured";
     QByteArray change = "OK"; ///< The answer to MODE and PROFILE
+    int polls = 0;
+
+    void close() { m_server.close(); }
+
     QByteArrayList changes; ///< Every MODE and PROFILE so far
 
 private:
@@ -135,10 +143,13 @@ const auto kCapsPlain = QStringLiteral("OK version=4 modes=0,1,2,4,5 persist=1 c
 
 /// The window with everything behind it, connected to a daemon.
 struct App {
-    App(const QTemporaryDir &dir, const char *settings, const QString &caps = kCapsCurves)
+    App(const QTemporaryDir &dir, const char *settings, const QString &caps = kCapsCurves,
+        const PollIntervals &intervals = { }, const ProblemTiming &timing = { })
         : daemon(dir.filePath(QStringLiteral("s.sock")), caps)
         , client(dir.filePath(QStringLiteral("s.sock")))
+        , state(&client, intervals)
         , store(dir.filePath(QString::fromLatin1(settings)))
+        , problems(&state, timing)
     {
     }
 
@@ -150,6 +161,18 @@ struct App {
         return QTest::qWaitFor([this] { return state.isConnected(); }, 3000);
     }
 
+    /// Lets the polls end that come with opening the window.
+    bool settled()
+    {
+        int before = -1;
+        return start() && QTest::qWaitFor([&] {
+            const bool quiet = daemon.polls == before;
+            before = daemon.polls;
+            QTest::qWait(50);
+            return quiet;
+        });
+    }
+
     bool poll()
     {
         QSignalSpy polled(&state, &DriverState::statusChanged);
@@ -159,12 +182,12 @@ struct App {
 
     Daemon daemon;
     DriverClient client;
-    DriverState state { &client };
+    DriverState state;
     ServiceControl service;
     ProfileStore store;
     ProfileDrafts drafts { &store };
     ProfileController controller { &state, &store, &drafts };
-    ProblemMonitor problems { &state };
+    ProblemMonitor problems;
     MainWindow window { &state, &service, &store, &drafts, &controller, &problems };
     TrayController tray { &state, &store, &drafts, &controller, &problems };
     bool sessionEnds = false;
@@ -322,6 +345,33 @@ QStringList unreadableIn(QWidget &root)
     return found;
 }
 
+/// Takes the web pages that would open in the browser.
+class Browser : public QObject {
+    Q_OBJECT
+
+public:
+    Browser() { QDesktopServices::setUrlHandler(QStringLiteral("https"), this, "open"); }
+    ~Browser() override { QDesktopServices::unsetUrlHandler(QStringLiteral("https")); }
+
+    QList<QUrl> opened;
+
+public slots:
+    void open(const QUrl &url) { opened << url; }
+};
+
+/// How many pixels are filled in one of the icons and not in the other.
+int differenceInShape(const QIcon &a, const QIcon &b, int size)
+{
+    const QImage first = a.pixmap(QSize(size, size), 1.0).toImage();
+    const QImage second = b.pixmap(QSize(size, size), 1.0).toImage();
+    int count = 0;
+    for (int y = 0; y < size; ++y) {
+        for (int x = 0; x < size; ++x)
+            count += (qAlpha(first.pixel(x, y)) > 127) != (qAlpha(second.pixel(x, y)) > 127);
+    }
+    return count;
+}
+
 /// What Tab goes through, starting at the given widget, until it comes back to it.
 QStringList tabStops(QWidget &window, QWidget *start)
 {
@@ -359,7 +409,9 @@ private slots:
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_dir.path());
         QCoreApplication::setOrganizationName(QStringLiteral("coreliquid-test"));
         QCoreApplication::setApplicationVersion(QStringLiteral("1.2.3"));
-        QStandardPaths::setTestModeEnabled(true);
+        qputenv("XDG_CONFIG_HOME", m_dir.path().toLocal8Bit());
+        QGuiApplication::setWindowIcon(QIcon(QStringLiteral(CORELIQUID_ICON)));
+        QVERIFY(!QGuiApplication::windowIcon().isNull());
         m_theme = std::make_unique<Theme>();
     }
 
@@ -370,6 +422,102 @@ private slots:
         QVERIFY(!banner.isHidden());
         banner.showReport(describeHealth(Health::Healthy));
         QVERIFY(banner.isHidden());
+    }
+
+    void everySetupProblemOffersItsFix_data()
+    {
+        QTest::addColumn<Health>("health");
+        QTest::addColumn<QString>("title");
+        QTest::addColumn<QString>("command");
+        QTest::addColumn<QStringList>("buttons");
+
+        const QStringList none;
+        const QString start = QStringLiteral("sudo systemctl start my_msi_driver");
+        const QString restart = QStringLiteral("sudo systemctl restart my_msi_driver");
+        const QStringList copyAndRestart { QStringLiteral("Copy"),
+            QStringLiteral("Restart service") };
+        QTest::newRow("not installed")
+            << Health::NotInstalled << QStringLiteral("The driver is not installed") << QString()
+            << QStringList { QStringLiteral("Installation instructions") };
+        QTest::newRow("not running")
+            << Health::NotRunning << QStringLiteral("The driver service is not running") << start
+            << QStringList { QStringLiteral("Copy"), QStringLiteral("Start service") };
+        QTest::newRow("failed") << Health::ServiceFailed
+                                << QStringLiteral("The driver service has failed")
+                                << QStringLiteral("journalctl -u my_msi_driver -n 50 --no-pager")
+                                << copyAndRestart;
+        QTest::newRow("not responding")
+            << Health::NotResponding << QStringLiteral("The driver is not responding") << restart
+            << copyAndRestart;
+        QTest::newRow("stale socket")
+            << Health::StaleSocket << QStringLiteral("The driver stopped unexpectedly") << restart
+            << copyAndRestart;
+        QTest::newRow("not in the group")
+            << Health::NotInGroup << QStringLiteral("You are not allowed to control the driver")
+            << QStringLiteral("sudo usermod -aG coreliquid $USER")
+            << QStringList { QStringLiteral("Copy") };
+        QTest::newRow("no group")
+            << Health::GroupMissing << QStringLiteral("The coreliquid group does not exist")
+            << QStringLiteral("sudo groupadd -f coreliquid && sudo usermod -aG coreliquid $USER")
+            << QStringList { QStringLiteral("Copy") };
+        QTest::newRow("not logged in again")
+            << Health::NeedsRelogin << QStringLiteral("Log out and back in to finish setup")
+            << QString() << none;
+        QTest::newRow("too old") << Health::DriverOutdated
+                                 << QStringLiteral("Please update the driver") << QString()
+                                 << QStringList { QStringLiteral("Installation instructions") };
+    }
+
+    void everySetupProblemOffersItsFix()
+    {
+        QFETCH(Health, health);
+        QFETCH(QString, title);
+        QFETCH(QString, command);
+        QFETCH(QStringList, buttons);
+
+        ErrorBanner banner;
+        banner.showReport(describeHealth(Health::NotRunning)); // nothing of it may stay
+        banner.showReport(describeHealth(health));
+        QVERIFY(labelWith<QLabel>(banner, title)->isVisible());
+        const auto *field = banner.findChild<QLineEdit *>();
+        QCOMPARE(field->isVisible() ? field->text() : QString(), command);
+        QStringList offered;
+        for (const auto *button : banner.findChildren<QPushButton *>()) {
+            if (button->isVisible())
+                offered << button->text();
+        }
+        offered.sort();
+        buttons.sort();
+        QCOMPARE(offered, buttons);
+    }
+
+    void copyingACommandSaysSo()
+    {
+        ErrorBanner banner;
+        banner.showReport(describeHealth(Health::NotInGroup));
+        auto *copy = labelWith<QPushButton>(banner, QStringLiteral("Copy"));
+        const int width = copy->width();
+        copy->setFocus();
+        QTest::keyClick(copy, Qt::Key_Space);
+        QCOMPARE(QGuiApplication::clipboard()->text(),
+            QStringLiteral("sudo usermod -aG coreliquid $USER"));
+        QCOMPARE(copy->text(), QStringLiteral("Copied"));
+        QCOMPARE(copy->accessibleName(), QStringLiteral("Copied"));
+        QCOMPARE(copy->width(), width);
+        grab(banner, "copied");
+        QTRY_COMPARE_WITH_TIMEOUT(copy->text(), QStringLiteral("Copy"), 4000);
+        QCOMPARE(copy->accessibleName(), QStringLiteral("Copy the command"));
+    }
+
+    void installationInstructionsOpenInTheBrowser()
+    {
+        Browser browser;
+        ErrorBanner banner;
+        banner.showReport(describeHealth(Health::NotInstalled));
+        labelWith<QPushButton>(banner, QStringLiteral("Installation instructions"))->click();
+        QCOMPARE(browser.opened,
+            QList<QUrl> { QUrl(QStringLiteral(
+                "https://github.com/GoellnerDaria/coreliquid_driver_controll_sockets#readme")) });
     }
 
     void disconnectedWindowExplainsAndOffersStart()
@@ -823,6 +971,238 @@ private slots:
         QVERIFY(!shows("CPU temperature cannot be read"));
         QVERIFY(shows("48 °C"));
         QCOMPARE(notified.size(), 2);
+    }
+
+    void stoppedPumpComesFirstAndIsNotifiedOnce()
+    {
+        App app(m_dir, "pump.ini", QStringLiteral("ERR unknown command"), { },
+            { .betweenReadings = 1ms });
+        const auto readAgain = [&app] {
+            QTest::qWait(5);
+            return app.poll();
+        };
+        app.daemon.active = "mode=5 aio=1 sensor=0";
+        QVERIFY(app.settled());
+        QSignalSpy notified(&app.tray, &TrayController::notified);
+        app.daemon.speeds = " pump=0 fan1=0 fan2=0 fan3=0 wbfan=0";
+        QVERIFY(readAgain());
+        QVERIFY(readAgain());
+        QVERIFY(!labelWith<QLabel>(app.window, QStringLiteral("pump has stopped")));
+        QVERIFY(readAgain());
+        QVERIFY(readAgain());
+        QCOMPARE(notified.size(), 1);
+        QCOMPARE(notified[0][0].toString(), QStringLiteral("The pump has stopped"));
+        QCOMPARE(app.tray.icon()->toolTip(), QStringLiteral("CoreLiquid: The pump has stopped"));
+
+        QCoreApplication::processEvents();
+        QMap<int, QString> tones;
+        for (const auto *banner : app.window.findChildren<ErrorBanner *>()) {
+            if (banner->isVisible())
+                tones.insert(
+                    banner->mapTo(&app.window, QPoint()).y(), banner->property("tone").toString());
+        }
+        QCOMPARE(tones.values(),
+            QStringList({ QStringLiteral("urgent"), QStringLiteral("warning"),
+                QStringLiteral("warning") }));
+        QVERIFY(labelWith<QLabel>(app.window, QStringLiteral("shut down the computer now")));
+        grab(app.window, "pump");
+
+        app.daemon.speeds = " pump=1694 fan1=0 fan2=0 fan3=0 wbfan=0";
+        QVERIFY(app.poll());
+        QVERIFY(!labelWith<QLabel>(app.window, QStringLiteral("pump has stopped")));
+    }
+
+    void lostDriverIsNotifiedOnce()
+    {
+        App app(m_dir, "lost.ini", kCapsCurves, { }, { .untilLost = 0ms });
+        QVERIFY(app.settled());
+        QSignalSpy notified(&app.tray, &TrayController::notified);
+        QSignalSpy failed(&app.state, &DriverState::pollFailed);
+        app.daemon.close();
+        for (int polls = 1; polls <= 3; ++polls) {
+            QTest::qWait(5);
+            app.state.pollNow();
+            QTRY_COMPARE_WITH_TIMEOUT(failed.size(), polls, 3000);
+        }
+        QCOMPARE(notified.size(), 1);
+        QCOMPARE(notified[0][0].toString(), app.state.health().title);
+        QCOMPARE(
+            app.tray.icon()->toolTip(), QStringLiteral("CoreLiquid: ") + app.state.health().title);
+    }
+
+    void refusalByAMissingCoolerIsToldOnce()
+    {
+        App app(m_dir, "gone.ini");
+        QVERIFY(app.settled());
+        QSignalSpy notified(&app.tray, &TrayController::notified);
+        app.daemon.change = "ERR cooler not connected";
+        app.daemon.active = "mode=5 aio=0";
+        app.controller.apply(builtinProfileId(Mode::Silent));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            app.problems.current(), QVector<Problem> { Problem::CoolerDisconnected }, 3000);
+        QCOMPARE(notified.size(), 1);
+        QCOMPARE(notified[0][0].toString(), QStringLiteral("Could not apply “Silent”"));
+
+        // Found again, so the next time is news
+        app.daemon.active = "mode=5 aio=1";
+        QVERIFY(app.poll());
+        app.daemon.active = "mode=5 aio=0";
+        QVERIFY(app.poll());
+        QCOMPARE(notified.size(), 2);
+        QCOMPARE(notified[1][0].toString(), QStringLiteral("The cooler is not connected"));
+    }
+
+    void missingCoolerFoundWhileApplyingIsToldOnce()
+    {
+        App app(m_dir, "gone2.ini");
+        QVERIFY(app.settled());
+        QSignalSpy notified(&app.tray, &TrayController::notified);
+        QSignalSpy refused(&app.controller, &ProfileController::applyFailed);
+        app.daemon.change = "ERR cooler not connected";
+        app.daemon.active = "mode=5 aio=0";
+        app.state.pollNow(); // answered just before the change is refused
+        app.controller.apply(builtinProfileId(Mode::Silent));
+        QTRY_COMPARE_WITH_TIMEOUT(refused.size(), 1, 3000);
+        QVERIFY(app.poll());
+        QCOMPARE(notified.size(), 1);
+        QCOMPARE(notified[0][0].toString(), QStringLiteral("The cooler is not connected"));
+    }
+
+    void refusalByAPassingFaultHidesNoLaterProblem()
+    {
+        App app(m_dir, "fault.ini");
+        QVERIFY(app.settled());
+        QSignalSpy notified(&app.tray, &TrayController::notified);
+        app.daemon.change = "ERR cooler not connected";
+        app.controller.apply(builtinProfileId(Mode::Silent));
+        QTRY_COMPARE_WITH_TIMEOUT(notified.size(), 1, 3000);
+        QVERIFY(app.poll());
+        app.daemon.active = "mode=5 aio=0";
+        QVERIFY(app.poll());
+        QCOMPARE(notified.size(), 2);
+    }
+
+    void failedApplyAlreadyTellsThatTheDriverIsLost()
+    {
+        App app(m_dir, "applylost.ini", kCapsCurves, { }, { .untilLost = 0ms });
+        QVERIFY(app.settled());
+        QSignalSpy notified(&app.tray, &TrayController::notified);
+        QSignalSpy failed(&app.state, &DriverState::pollFailed);
+        app.daemon.close();
+        app.controller.apply(builtinProfileId(Mode::Silent));
+        QTRY_COMPARE_WITH_TIMEOUT(failed.size(), 1, 3000);
+        QTest::qWait(5);
+        app.state.pollNow();
+        QTRY_COMPARE_WITH_TIMEOUT(failed.size(), 2, 3000);
+        QCOMPARE(notified.size(), 1);
+        QCOMPARE(notified[0][0].toString(), QStringLiteral("Could not apply “Silent”"));
+    }
+
+    void trayIconShowsAnyProblemByItsShape_data()
+    {
+        QTest::addColumn<QString>("caps");
+        QTest::addColumn<QByteArray>("active");
+        QTest::addColumn<QString>("toolTip");
+        QTest::addColumn<int>("notifications");
+        QTest::newRow("no cooler")
+            << kCapsCurves << QByteArray("mode=5 aio=0")
+            << QStringLiteral("CoreLiquid: The cooler is not connected") << 1;
+        QTest::newRow("no sensor")
+            << kCapsCurves << QByteArray("mode=5 aio=1 sensor=0")
+            << QStringLiteral("CoreLiquid: The CPU temperature cannot be read") << 1;
+        // It still cools and answers
+        QTest::newRow("old driver") << QStringLiteral("ERR unknown command") << QByteArray("mode=5")
+                                    << QStringLiteral("CoreLiquid: Please update the driver") << 0;
+    }
+
+    void trayIconShowsAnyProblemByItsShape()
+    {
+        QFETCH(QString, caps);
+        QFETCH(QByteArray, active);
+        QFETCH(QString, toolTip);
+        QFETCH(int, notifications);
+
+        App app(m_dir, "tray.ini", caps);
+        const QIcon usual = QGuiApplication::windowIcon();
+        for (int size : { 16, 22, 24 })
+            QCOMPARE(differenceInShape(app.tray.icon()->icon(), usual, size), 0);
+        QSignalSpy notified(&app.tray, &TrayController::notified);
+        app.daemon.active = active;
+        QVERIFY(app.start());
+        for (int size : { 16, 22, 24 }) {
+            const int changed = differenceInShape(app.tray.icon()->icon(), usual, size);
+            QVERIFY2(changed > size * size / 10, qPrintable(QString::number(changed)));
+        }
+        QCOMPARE(app.tray.icon()->toolTip(), toolTip);
+        QCOMPARE(notified.size(), notifications);
+
+        app.daemon.caps = kCapsCurves;
+        app.daemon.active = "mode=5 aio=1 sensor=1";
+        QVERIFY(app.poll());
+        QCOMPARE(differenceInShape(app.tray.icon()->icon(), usual, 22), 0);
+        QCOMPARE(app.tray.icon()->toolTip(), QStringLiteral("CoreLiquid: 48 °C, Smart"));
+    }
+
+    void hiddenWindowIsPolledForLessOften_data()
+    {
+        QTest::addColumn<bool>("minimised");
+        QTest::newRow("closed to the tray") << false;
+        QTest::newRow("minimised") << true;
+    }
+
+    void hiddenWindowIsPolledForLessOften()
+    {
+        QFETCH(bool, minimised);
+        App app(m_dir, "poll.ini", kCapsCurves, { .watched = 40ms, .unwatched = 900ms });
+        QVERIFY(app.start());
+        QTRY_VERIFY_WITH_TIMEOUT(app.daemon.polls >= 5, 3000);
+
+        if (minimised)
+            app.window.showMinimized();
+        else
+            app.window.hide();
+        QTest::qWait(200); // the poll that was due
+        app.daemon.polls = 0;
+        QTest::qWait(500);
+        QVERIFY2(app.daemon.polls <= 1, qPrintable(QString::number(app.daemon.polls)));
+
+        app.daemon.polls = 0;
+        if (minimised)
+            app.window.showNormal();
+        else
+            app.window.showAndRaise();
+        QTRY_VERIFY_WITH_TIMEOUT(app.daemon.polls >= 1, 250);
+        QTRY_VERIFY_WITH_TIMEOUT(app.daemon.polls >= 5, 3000);
+    }
+
+    void startingInTheTrayPollsLessOftenFromTheStart()
+    {
+        App app(m_dir, "hidden.ini", kCapsCurves, { .watched = 40ms, .unwatched = 900ms });
+        app.state.start();
+        QTRY_COMPARE_WITH_TIMEOUT(app.daemon.polls, 1, 3000);
+        QTest::qWait(300);
+        QCOMPARE(app.daemon.polls, 1);
+    }
+
+    void startAtLoginIsOffUntilChosen()
+    {
+        const auto entry = [](App &app) {
+            for (QAction *action : app.window.findChildren<QAction *>()) {
+                if (action->text() == QStringLiteral("Start at login"))
+                    return action;
+            }
+            return static_cast<QAction *>(nullptr);
+        };
+        {
+            App app(m_dir, "login.ini");
+            QVERIFY(!entry(app)->isChecked());
+            entry(app)->trigger();
+        }
+        App app(m_dir, "login.ini");
+        QVERIFY(entry(app)->isChecked());
+        entry(app)->trigger();
+        App again(m_dir, "login.ini");
+        QVERIFY(!entry(again)->isChecked());
     }
 
     void missingReadingsShowAsDashes()

@@ -2,7 +2,7 @@
 """Fake coreliquid daemon - speaks the exact control protocol, no hardware needed.
 
     python3 tools/mock_daemon.py [socket_path] [--old | --v3] [--no-curves] [--unsaved]
-                                 [--no-cooler] [--no-sensor]
+                                 [--no-cooler] [--no-sensor] [--no-pump]
     CORELIQUID_SOCKET=/tmp/coreliquid-mock.sock ./build/debug/src/coreliquid-ui
 
 Reproduces the quirks a client has to survive: one command per connection, the
@@ -18,15 +18,19 @@ requests the daemon refuses, in the same words.
              exited without one
 --no-sensor  start without a CPU temperature: sensor=0, temp=0, and speeds as if
              the CPU were hot. Not with --old or --v3 either, for the same reason
+--no-pump    start with the pump stopped: pump=0 while the fans keep turning. Not
+             with --old or --v3 either
 
-Both can also be changed while the mock runs, with a request that the real daemon
+These can also be changed while the mock runs, with a request that the real daemon
 doesn't have:
 
     echo MOCK aio=0 | nc -U /tmp/coreliquid-mock.sock       # aio=1 to plug it in
     echo MOCK sensor=0 | nc -U /tmp/coreliquid-mock.sock    # sensor=1 to repair it
+    echo MOCK pump=0 | nc -U /tmp/coreliquid-mock.sock      # pump=1 to start it again
 
 The real daemon takes three failed readings, about 6 s, to report sensor=0. The
-mock does so at once.
+mock does so at once. pump=0 is a plain reading, and it is up to the client to wait
+for a few of them.
 
 To exercise the error paths: kill it (-> ENOENT), chmod 000 the socket
 (-> EACCES), or touch a plain file at the path (-> ECONNREFUSED).
@@ -45,8 +49,10 @@ OLD = "--old" in FLAGS
 V3 = "--v3" in FLAGS
 CURVES = not OLD and "--no-curves" not in FLAGS
 SAVED = "OK\n" if "--unsaved" not in FLAGS else "OK saved=0\n"
-UNKNOWN = FLAGS - {"--old", "--v3", "--no-curves", "--unsaved", "--no-cooler", "--no-sensor"}
-if UNKNOWN or (OLD and V3) or (FLAGS & {"--no-cooler", "--no-sensor"} and (OLD or V3)):
+UNKNOWN = FLAGS - {"--old", "--v3", "--no-curves", "--unsaved", "--no-cooler", "--no-sensor",
+                   "--no-pump"}
+if UNKNOWN or (OLD and V3) or (FLAGS & {"--no-cooler", "--no-sensor", "--no-pump"}
+                                 and (OLD or V3)):
     sys.exit(__doc__)
 PATH = ARGS[0] if ARGS else os.environ.get("CORELIQUID_SOCKET", "/tmp/coreliquid-mock.sock")
 
@@ -57,7 +63,8 @@ REQUEST_MAX = 255                    # including the newline
 REQUEST_TIMEOUT = 0.2
 state = {"mode": 5, "temp": 0}
 hardware = {"aio": int("--no-cooler" not in FLAGS),      # what a MOCK request changes
-            "sensor": int("--no-sensor" not in FLAGS)}
+            "sensor": int("--no-sensor" not in FLAGS),
+            "pump": int("--no-pump" not in FLAGS)}
 DISCONNECTED = "ERR cooler not connected\n"
 profile = {}                         # id and curves of the last PROFILE
 zones = {}                           # --v3 only: the curve text of each zone
@@ -190,7 +197,8 @@ def status():
         line += f" profile={profile['id']}"
     if not OLD and hardware["aio"]:
         base = 500 + (temp if hardware["sensor"] else 100) * 15
-        line += f" pump={base + 900} fan1={base} fan2={base + 4} fan3={base - 3} wbfan={base // 2}"
+        pump = base + 900 if hardware["pump"] else 0
+        line += f" pump={pump} fan1={base} fan2={base + 4} fan3={base - 3} wbfan={base // 2}"
     return line + "\n"
 
 

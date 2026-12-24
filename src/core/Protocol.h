@@ -69,6 +69,9 @@ inline constexpr std::chrono::milliseconds kRequestTimeout{2000};
 /// The daemon refreshes its reading every 2 s - polling faster gains nothing.
 inline constexpr std::chrono::milliseconds kPollInterval{2000};
 
+/// Enough for the tray icon and notifications while the window can't be seen.
+inline constexpr std::chrono::milliseconds kHiddenPollInterval{10000};
+
 /// Back-off between reconnect attempts while the daemon is unreachable.
 inline constexpr std::chrono::milliseconds kBackoffInterval{5000};
 
@@ -119,6 +122,9 @@ QString profileCommand(const QString &id, const FanCurves &curves);
 /// True for a successful answer to a change that the daemon couldn't save, so
 /// that it will be lost when the daemon restarts.
 bool isUnsaved(const QString &answer);
+
+/// True for the refusal of a change because the cooler is gone.
+bool isCoolerGone(const QString &answer);
 
 /// Socket path in effect: $CORELIQUID_SOCKET, else kDefaultSocketPath.
 QString socketPath();

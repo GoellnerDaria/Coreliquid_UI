@@ -24,6 +24,9 @@ namespace {
         return QString::fromLatin1(kServiceUnit).remove(QStringLiteral(".service"));
     }
 
+    const auto kDriverInstructions = QStringLiteral(
+        "https://github.com/GoellnerDaria/coreliquid_driver_controll_sockets#readme");
+
 } // namespace
 
 GroupState classifyGroup(bool groupExists, bool inProcessGroups, bool listedInDatabase)
@@ -108,10 +111,11 @@ HealthReport describeHealth(Health health)
         report.title = tr("Connected");
         break;
     case Health::NotInstalled:
-        report.title = tr("The driver service is not installed");
-        report.message = tr("No %1 service exists on this system. Install the driver and its "
-                            "service file first.")
+        report.title = tr("The driver is not installed");
+        report.message = tr("This app needs the coreliquid driver, which runs as the service %1. "
+                            "The instructions show how to install and start it.")
                              .arg(unit);
+        report.helpUrl = kDriverInstructions;
         break;
     case Health::NotRunning:
         report.title = tr("The driver service is not running");
@@ -140,7 +144,8 @@ HealthReport describeHealth(Health health)
     case Health::NeedsRelogin:
         report.title = tr("Log out and back in to finish setup");
         report.message = tr("You have been added to the coreliquid group, but this session "
-                            "started before that. Running usermod again will not help.");
+                            "started before that. If this message is still here afterwards, "
+                            "restart the computer.");
         break;
     case Health::SocketRestricted:
         report.title = tr("The driver is not accepting your connection");
@@ -172,6 +177,7 @@ HealthReport describeHealth(Health health)
         report.message = tr("The running driver is too old for this app. You can watch the "
                             "cooler, but not switch profiles. Install the current driver, then "
                             "restart its service.");
+        report.helpUrl = kDriverInstructions;
         break;
     }
     return report;

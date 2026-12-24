@@ -23,6 +23,7 @@
 #include <QSystemTrayIcon>
 #include <QTimer>
 #include <QVBoxLayout>
+#include <QWindow>
 
 namespace coreliquid {
 
@@ -65,6 +66,7 @@ namespace {
 MainWindow::MainWindow(DriverState *driver, ServiceControl *service, ProfileStore *store,
     ProfileDrafts *drafts, ProfileController *controller, ProblemMonitor *problems, QWidget *parent)
     : QMainWindow(parent)
+    , m_driver(driver)
 {
     setWindowTitle(tr("CoreLiquid"));
 
@@ -118,6 +120,7 @@ MainWindow::MainWindow(DriverState *driver, ServiceControl *service, ProfileStor
         m_problems->showNotice(tr("The login entry could not be changed: %1").arg(path));
     });
     followOutcomes(driver, service, store, drafts, controller);
+    updateWatched();
 }
 
 void MainWindow::followOutcomes(DriverState *driver, ServiceControl *service, ProfileStore *store,
@@ -165,6 +168,31 @@ void MainWindow::showAndRaise()
 void MainWindow::finishEdit()
 {
     m_page->finishEdit();
+}
+
+bool MainWindow::event(QEvent *event)
+{
+    const bool handled = QMainWindow::event(event);
+    if (event->type() == QEvent::Show)
+        windowHandle()->installEventFilter(this);
+    if (event->type() == QEvent::Show || event->type() == QEvent::Hide
+        || event->type() == QEvent::WindowStateChange)
+        updateWatched();
+    return handled;
+}
+
+bool MainWindow::eventFilter(QObject *watched, QEvent *event)
+{
+    if (watched == windowHandle() && event->type() == QEvent::Expose)
+        updateWatched();
+    return QMainWindow::eventFilter(watched, event);
+}
+
+void MainWindow::updateWatched()
+{
+    // On Wayland nobody tells an app that it is minimised, only that it can't be seen
+    m_driver->setWatched(
+        isVisible() && !isMinimized() && windowHandle() && windowHandle()->isExposed());
 }
 
 void MainWindow::closeEvent(QCloseEvent *event)

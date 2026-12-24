@@ -70,7 +70,8 @@ signals:
     /// Anything above has changed.
     void stateChanged();
     /// With justSaved, a draft was saved for this, and only running it didn't work.
-    void applyFailed(const QString &profileName, const QString &reason, bool justSaved);
+    void applyFailed(const QString &profileName, const QString &reason, bool justSaved,
+        coreliquid::FailureCause cause);
     /// The profile is active, but the driver will forget it when it restarts.
     void notSavedByDriver(const QString &profileName);
     void activeAdded(const QString &id);

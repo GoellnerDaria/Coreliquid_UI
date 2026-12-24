@@ -75,6 +75,7 @@ private slots:
             { "main button under the mouse", &Colors::onAccent, &Colors::accentFillHover, kText },
             { "serious problem", &Colors::text, &Colors::criticalFill, kText },
             { "warning", &Colors::text, &Colors::warningFill, kText },
+            { "urgent problem", &Colors::onUrgent, &Colors::urgentFill, kText },
 
             { "focus on cards", &Colors::accent, &Colors::card, kGraphics },
             { "focus in dialogs", &Colors::accent, &Colors::window, kGraphics },
@@ -86,6 +87,7 @@ private slots:
             { "main button on cards", &Colors::accentFill, &Colors::card, kGraphics },
             { "main button in dialogs", &Colors::accentFill, &Colors::window, kGraphics },
             { "icon of a serious problem", &Colors::critical, &Colors::criticalFill, kGraphics },
+            { "frame of an urgent problem", &Colors::critical, &Colors::window, kGraphics },
             { "icon of a warning", &Colors::warning, &Colors::warningFill, kGraphics },
             { "curve in a chart", &Colors::accent, &Colors::card, kGraphics },
             { "curve at the shaded area", &Colors::accent, &Colors::forbidden, kGraphics },

@@ -16,12 +16,23 @@
 
 namespace coreliquid {
 
+/// The pause between two polls. Shorter in tests.
+struct PollIntervals {
+    std::chrono::milliseconds watched = kPollInterval;
+    std::chrono::milliseconds unwatched = kHiddenPollInterval;
+    std::chrono::milliseconds backoff = kBackoffInterval; ///< Watched, but there is no answer
+};
+
+/// What a failed change says about more than the change itself.
+enum class FailureCause { Other, DriverLost, CoolerGone };
+
 class DriverState : public QObject {
     Q_OBJECT
 
 public:
     struct ChangeResult {
         QString error; ///< Empty on success, the reason on failure
+        FailureCause cause = FailureCause::Other; ///< Only with an error
         bool saved = true; ///< False if the change is active but lost on a restart
     };
     using Done = std::function<void(const ChangeResult &result)>;
@@ -30,10 +41,15 @@ public:
     using ProfileRead
         = std::function<void(const std::optional<StoredProfile> &profile, const QString &error)>;
 
-    explicit DriverState(DriverClient *client, QObject *parent = nullptr);
+    explicit DriverState(
+        DriverClient *client, const PollIntervals &intervals = { }, QObject *parent = nullptr);
 
     void start();
     void pollNow();
+
+    /// Whether anyone can see the readings. Polls at once when that begins, and less often
+    /// after it ends.
+    void setWatched(bool watched);
 
     const DriverCaps &caps() const { return m_caps; }
     const std::optional<DriverStatus> &status() const { return m_status; }
@@ -65,7 +81,7 @@ signals:
 
 private:
     void poll();
-    void finishPoll(std::chrono::milliseconds nextDelay);
+    void finishPoll();
     void handleCaps(const DriverReply &reply);
     void handleStatus(const DriverReply &reply);
     void handleFailure(const DriverReply &reply);
@@ -73,13 +89,18 @@ private:
     void sendChange(const QString &command, const DriverStatus &outcome, Done done);
     QString describeError(const DriverReply &reply) const;
 
+    Health classify(TransportError error) const;
+
     DriverClient *m_client;
+    PollIntervals m_intervals;
     QTimer m_timer;
     DriverCaps m_caps;
     std::optional<DriverStatus> m_status;
     HealthReport m_health;
     TransportError m_lastError = TransportError::None;
     UnitState m_unit = UnitState::Unknown;
+    bool m_started = false;
+    bool m_watched = true;
     bool m_failing = false;
     bool m_pollInFlight = false; ///< Covers the CAPS request that may follow STATUS
     bool m_pollAgain = false;
