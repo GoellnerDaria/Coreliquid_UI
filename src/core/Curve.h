@@ -34,9 +34,14 @@ struct FanCurves {
     Curve waterblock;
     Curve pump;
 
+    const Curve &of(FanGroup group) const;
+    Curve &of(FanGroup group);
+
     bool operator==(const FanCurves &) const = default;
 };
 
+/// Such as "Radiator fans".
+QString groupName(FanGroup group);
 int minimumDuty(FanGroup group);
 
 /// Empty if the curve is acceptable, the user-readable reason otherwise.
@@ -44,6 +49,22 @@ QString validateCurve(const Curve &curve, FanGroup group);
 
 /// Empty if every curve is acceptable, the first reason otherwise.
 QString validateCurves(const FanCurves &curves);
+
+/// How far a point can move while the others stay where they are.
+struct PointLimits {
+    CurvePoint lowest;
+    CurvePoint highest;
+
+    bool operator==(const PointLimits &) const = default;
+};
+
+/// Temperatures between those of the neighbours, speeds from the group's minimum up. The
+/// last point is always at full speed. In a valid curve every point has some room.
+PointLimits pointLimits(const Curve &curve, int index, FanGroup group);
+
+/// The curve with one point moved, as near to the wanted position as its limits allow. A
+/// valid curve stays valid, wherever the point is moved to.
+Curve movePoint(const Curve &curve, int index, CurvePoint to, FanGroup group);
 
 /// A valid starting point for a new custom profile.
 FanCurves defaultFanCurves();

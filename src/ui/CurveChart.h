@@ -1,52 +1,94 @@
 #pragma once
 
-// One temperature to speed curve, edited by dragging its points. Painted by
-// hand: this is the only chart in the app, not worth loading QtCharts for.
+// The curves of a profile: one of them to work on, the other two faintly behind it.
+// Painted by hand: this is the only chart in the app, not worth loading QtCharts for.
 
 #include "core/Curve.h"
 
 #include <QWidget>
 
+#include <optional>
+
+class QPen;
+
 namespace coreliquid {
+
+/// The line of a curve that isn't the one being worked on. Each group has its own dashes,
+/// which the switch above the chart repeats.
+QPen backgroundCurvePen(FanGroup group, const QColor &color);
 
 class CurveChart : public QWidget {
     Q_OBJECT
 
 public:
-    CurveChart(FanGroup group, const QString &title, QWidget *parent = nullptr);
+    explicit CurveChart(QWidget *parent = nullptr);
 
-    const Curve &curve() const { return m_curve; }
-    void setCurve(const Curve &curve);
+    const FanCurves &curves() const { return m_curves; }
+    FanGroup group() const { return m_group; }
+    int selectedPoint() const { return m_selected; }
+
+    /// Each of these ends a drag without reporting it.
+    void setCurves(const FanCurves &curves);
+    void setGroup(FanGroup group);
+    void setReadOnly(bool readOnly);
+
+    void selectPoint(int index);
+    /// Moves the selected point as far as its limits allow, and reports it as an edit.
+    void moveSelectedPoint(CurvePoint to);
+    /// Puts a point that is being dragged back to where it was.
+    void cancelDrag();
+
+    /// Empty while there is no reading.
+    void setTemperature(std::optional<int> temperature);
 
     QPointF pointPosition(int index) const;
 
-    /// The nearest position a point may take: between its neighbours, above the
-    /// group's minimum speed, and with the last point at full speed.
-    static CurvePoint clampPoint(
-        const Curve &curve, int index, CurvePoint requested, FanGroup group);
-
-    QSize sizeHint() const override { return { 240, 180 }; }
+    /// It takes all the room there is, but nothing should scroll just to make it larger.
+    QSize sizeHint() const override { return minimumSizeHint(); }
     QSize minimumSizeHint() const override;
 
 signals:
-    /// The user finished dragging a point.
-    void curveEdited();
+    /// The curves, the group or the selected point are others now. Also while dragging.
+    void changed();
+    /// The user has finished moving a point.
+    void edited();
 
 protected:
     void paintEvent(QPaintEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
     void mouseMoveEvent(QMouseEvent *event) override;
     void mouseReleaseEvent(QMouseEvent *event) override;
+    void keyPressEvent(QKeyEvent *event) override;
+    void hideEvent(QHideEvent *event) override;
 
 private:
-    QRectF plotArea() const;
-    QFont titleFont() const;
-    CurvePoint valueAt(const QPointF &position) const;
+    /// While the mouse button is down on the selected point.
+    struct Drag {
+        Curve before;
+        QPointF offset; ///< From the mouse to the middle of the point
+    };
 
-    FanGroup m_group;
-    QString m_title;
-    Curve m_curve { };
-    int m_dragged = -1;
+    const Curve &curve() const { return m_curves.of(m_group); }
+    QRectF plotArea() const;
+    QPointF position(CurvePoint point) const;
+    CurvePoint valueAt(const QPointF &position) const;
+    std::optional<int> pointNear(const QPointF &position) const;
+    void finishDrag();
+    void notify();
+    void describe();
+
+    void paintGrid(QPainter &painter, const QRectF &area) const;
+    void paintForbidden(QPainter &painter, const QRectF &area) const;
+    void paintTemperature(QPainter &painter, const QRectF &area) const;
+    void paintCurve(QPainter &painter, const QRectF &area, const Curve &curve) const;
+    void paintHandles(QPainter &painter) const;
+
+    FanCurves m_curves = defaultFanCurves();
+    FanGroup m_group = FanGroup::Radiator;
+    int m_selected = 0;
+    bool m_readOnly = false;
+    std::optional<int> m_temperature;
+    std::optional<Drag> m_drag;
 };
 
 } // namespace coreliquid

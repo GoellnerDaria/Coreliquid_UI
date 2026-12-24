@@ -25,10 +25,12 @@
 #include <QLocalSocket>
 #include <QMenu>
 #include <QPushButton>
+#include <QRadioButton>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSettings>
 #include <QSignalSpy>
+#include <QSpinBox>
 #include <QStandardPaths>
 #include <QStyleHints>
 #include <QTemporaryDir>
@@ -270,47 +272,6 @@ private slots:
         m_theme = std::make_unique<Theme>();
     }
 
-    void clampKeepsPointsBetweenNeighbours()
-    {
-        const Curve curve = defaultFanCurves().radiator;
-        QCOMPARE(CurveChart::clampPoint(curve, 2, { 200, 50 }, FanGroup::Radiator).temperature,
-            curve[3].temperature - 1);
-        QCOMPARE(CurveChart::clampPoint(curve, 2, { -5, 50 }, FanGroup::Radiator).temperature,
-            curve[1].temperature + 1);
-    }
-
-    void clampEnforcesFloorsAndFullSpeed()
-    {
-        const Curve curve = defaultFanCurves().pump;
-        QCOMPARE(
-            CurveChart::clampPoint(curve, 1, { 40, 0 }, FanGroup::Pump).duty, kMinimumPumpDuty);
-        QCOMPARE(CurveChart::clampPoint(curve, 1, { 40, 150 }, FanGroup::Pump).duty, 100);
-        const CurvePoint last = CurveChart::clampPoint(curve, 6, { 100, 40 }, FanGroup::Pump);
-        QCOMPARE(last.duty, 100);
-        QCOMPARE(last.temperature, kMaximumFullSpeedTemperature);
-    }
-
-    void draggingStaysValidAndReportsOnce()
-    {
-        CurveChart chart(FanGroup::Pump, QStringLiteral("Pump"));
-        chart.resize(300, 240);
-        chart.setCurve(defaultFanCurves().pump);
-        chart.show();
-        QSignalSpy edited(&chart, &CurveChart::curveEdited);
-
-        const QPoint start = chart.pointPosition(1).toPoint();
-        QTest::mousePress(&chart, Qt::LeftButton, { }, start);
-        QMouseEvent move(QEvent::MouseMove, QPointF(start.x(), chart.height() - 1),
-            chart.mapToGlobal(QPointF(start.x(), chart.height() - 1)), Qt::NoButton, Qt::LeftButton,
-            Qt::NoModifier);
-        QCoreApplication::sendEvent(&chart, &move);
-        QTest::mouseRelease(&chart, Qt::LeftButton, { }, QPoint(start.x(), chart.height() - 1));
-
-        QCOMPARE(edited.size(), 1);
-        QCOMPARE(chart.curve()[1].duty, kMinimumPumpDuty);
-        QVERIFY(validateCurve(chart.curve(), FanGroup::Pump).isEmpty());
-    }
-
     void bannerShowsOnlyForProblems()
     {
         ErrorBanner banner;
@@ -361,6 +322,72 @@ private slots:
         QVERIFY(labelWith<QLabel>(window, QStringLiteral("48 °C")));
         QVERIFY(labelWith<QPushButton>(window, QStringLiteral("Apply"))->isEnabled());
         grab(window, "plain");
+    }
+
+    void withoutCurveSupportCustomProfilesCanBeLookedAt()
+    {
+        App app(m_dir, "s.ini", kCapsPlain);
+        app.store.create(QStringLiteral("Night"), defaultFanCurves());
+        QVERIFY(app.start());
+        auto *chart = app.window.findChild<CurveChart *>();
+        QVERIFY(!chart->isVisible());
+
+        QTest::keyClick(app.window.findChild<QListWidget *>(), Qt::Key_End);
+        QVERIFY(chart->isVisible());
+        auto *reason = labelWith<QLabel>(app.window, QStringLiteral("does not support"));
+        QVERIFY(reason->isVisible());
+        QVERIFY(reason->text().startsWith(QStringLiteral("Read-only")));
+        QCOMPARE(chart->focusPolicy(), Qt::NoFocus);
+        QVERIFY(!app.window.findChild<QSpinBox *>()->isVisible());
+
+        // An update of the driver is noticed while the window is open
+        app.daemon.caps = kCapsCurves;
+        QVERIFY(app.poll());
+        QVERIFY(app.window.findChild<QSpinBox *>()->isVisible());
+        QVERIFY(!labelWith<QLabel>(app.window, QStringLiteral("Read-only")));
+    }
+
+    void finishedEditIsSavedAndNothingElse()
+    {
+        App app(m_dir, "t.ini");
+        const QString id = app.store.create(QStringLiteral("Night"), defaultFanCurves());
+        const QString other = app.store.create(QStringLiteral("Other"), defaultFanCurves());
+        app.daemon.active = "mode=3 profile=" + id.toLatin1();
+        QVERIFY(app.start());
+        const auto saved = [&app](const QString &of) { return app.store.profile(of)->curves; };
+
+        auto *chart = app.window.findChild<CurveChart *>();
+        const QPoint start = chart->pointPosition(1).toPoint();
+        QTest::mousePress(chart, Qt::LeftButton, { }, start);
+        const QPointF to = QPointF(start) - QPointF(0, 40);
+        QMouseEvent move(QEvent::MouseMove, to, chart->mapToGlobal(to), Qt::NoButton,
+            Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(chart, &move);
+        const FanCurves dragged = chart->curves();
+        QVERIFY(dragged != defaultFanCurves());
+        app.daemon.temperature = "61";
+        QVERIFY(app.poll());
+        QCOMPARE(chart->curves(), dragged);
+        QCOMPARE(saved(id), defaultFanCurves());
+        QTest::mouseRelease(chart, Qt::LeftButton, { }, to.toPoint());
+        QCOMPARE(saved(id), dragged);
+
+        auto *temperature = app.window.findChild<QSpinBox *>();
+        temperature->setFocus();
+        temperature->selectAll();
+        QTest::keyClicks(temperature, QStringLiteral("3"));
+        QVERIFY(app.poll());
+        QTest::keyClicks(temperature, QStringLiteral("7"));
+        QCOMPARE(saved(id), dragged);
+
+        // Leaving for another profile finishes the entry, in the profile it was made in
+        auto *list = app.window.findChild<QListWidget *>();
+        QTest::mouseClick(list->viewport(), Qt::LeftButton, { },
+            list->visualItemRect(list->item(list->count() - 1)).center());
+        QCOMPARE(saved(id)->radiator[1].temperature, 37);
+        QCOMPARE(saved(other), defaultFanCurves());
+        QCOMPARE(chart->curves(), defaultFanCurves());
+        QCOMPARE(chart->selectedPoint(), 1);
     }
 
     void changeTheDriverCouldNotSaveIsExplained()
@@ -667,7 +694,11 @@ private slots:
         QCOMPARE(tabStops(app.window, list),
             QStringList({ QStringLiteral("Profiles"), QStringLiteral("New profile"),
                 QStringLiteral("Duplicate"), QStringLiteral("More actions"),
-                QStringLiteral("Apply"), QStringLiteral("Settings") }));
+                QStringLiteral("Radiator"),
+                QStringLiteral("Radiator fans curve, point 1 of 7: 25 % at 30 °C"),
+                QStringLiteral("Temperature of point 1 in °C"),
+                QStringLiteral("Speed of point 1 in percent"), QStringLiteral("Apply"),
+                QStringLiteral("Settings") }));
 
         app.daemon.active = "mode=3 profile=other";
         QVERIFY(app.poll());

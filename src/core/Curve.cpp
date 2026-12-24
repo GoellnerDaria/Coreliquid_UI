@@ -3,6 +3,9 @@
 #include <QCoreApplication>
 #include <QStringList>
 
+#include <algorithm>
+#include <utility>
+
 namespace coreliquid {
 
 namespace {
@@ -12,20 +15,38 @@ namespace {
         return QCoreApplication::translate("Curve", text);
     }
 
-    QString groupName(FanGroup group)
-    {
-        switch (group) {
-        case FanGroup::Radiator:
-            return tr("Radiator fans");
-        case FanGroup::Waterblock:
-            return tr("Waterblock fan");
-        case FanGroup::Pump:
-            return tr("Pump");
-        }
-        return { };
-    }
-
 } // namespace
+
+const Curve &FanCurves::of(FanGroup group) const
+{
+    switch (group) {
+    case FanGroup::Radiator:
+        break;
+    case FanGroup::Waterblock:
+        return waterblock;
+    case FanGroup::Pump:
+        return pump;
+    }
+    return radiator;
+}
+
+Curve &FanCurves::of(FanGroup group)
+{
+    return const_cast<Curve &>(std::as_const(*this).of(group));
+}
+
+QString groupName(FanGroup group)
+{
+    switch (group) {
+    case FanGroup::Radiator:
+        return tr("Radiator fans");
+    case FanGroup::Waterblock:
+        return tr("Waterblock fan");
+    case FanGroup::Pump:
+        return tr("Pump");
+    }
+    return { };
+}
 
 int minimumDuty(FanGroup group)
 {
@@ -62,6 +83,33 @@ QString validateCurves(const FanCurves &curves)
     if (reason.isEmpty())
         reason = validateCurve(curves.pump, FanGroup::Pump);
     return reason;
+}
+
+PointLimits pointLimits(const Curve &curve, int index, FanGroup group)
+{
+    const bool isFirst = index == 0;
+    const bool isLast = index == kCurvePoints - 1;
+    PointLimits limits;
+    limits.lowest.temperature = isFirst ? 0 : curve[index - 1].temperature + 1;
+    limits.highest.temperature
+        = isLast ? kMaximumFullSpeedTemperature : curve[index + 1].temperature - 1;
+    limits.lowest.duty = isLast ? 100 : minimumDuty(group);
+    limits.highest.duty = 100;
+    return limits;
+}
+
+Curve movePoint(const Curve &curve, int index, CurvePoint to, FanGroup group)
+{
+    const PointLimits limits = pointLimits(curve, index, group);
+    // Not std::clamp, which needs the limits in order, and in an invalid curve they may not be
+    const auto within = [](int value, int lowest, int highest) {
+        return std::max(lowest, std::min(value, highest));
+    };
+    Curve moved = curve;
+    moved[index].temperature
+        = within(to.temperature, limits.lowest.temperature, limits.highest.temperature);
+    moved[index].duty = within(to.duty, limits.lowest.duty, limits.highest.duty);
+    return moved;
 }
 
 FanCurves defaultFanCurves()

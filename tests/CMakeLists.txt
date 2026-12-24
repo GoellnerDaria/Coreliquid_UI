@@ -15,5 +15,6 @@ coreliquid_add_test(readings coreliquid_core)
 
 # These need widgets; the offscreen platform means no display.
 coreliquid_add_test(theme coreliquid_widgets)
+coreliquid_add_test(curveeditor coreliquid_widgets)
 coreliquid_add_test(ui coreliquid_widgets)
-set_tests_properties(theme ui PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+set_tests_properties(theme curveeditor ui PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)

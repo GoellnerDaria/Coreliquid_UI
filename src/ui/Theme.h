@@ -23,7 +23,8 @@ struct Colors {
     QColor inputBorder; ///< Shows where a text field is
     QColor button;
     QColor buttonHover;
-    QColor selection; ///< Behind the selected row
+    QColor selection; ///< Behind the selected row or choice
+    QColor forbidden; ///< The part of a chart where no point can be
 
     QColor accent; ///< Marks, lines and the focus ring
     QColor accentFill; ///< The same accent, as the background of onAccent

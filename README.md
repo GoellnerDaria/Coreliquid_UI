@@ -13,6 +13,16 @@ shows as “—”. The radiator shows one speed if the cooler reports only one,
 does, and all three otherwise. The `⋯` button renames or deletes a profile, and the
 gear button holds “Keep running in the tray”, “Start at login” and the versions.
 
+The curves of a custom profile are edited in one large chart. Radiator, Waterblock and
+Pump choose the curve, and the other two stay visible as dashed lines. A vertical line
+marks the current CPU temperature. A point moves
+
+- by dragging it,
+- with the arrow keys, one step at a time or five with Shift. Page Up, Page Down, Home
+  and End choose another point,
+- by typing its temperature and speed below the chart. A value counts on Enter or when
+  you leave the field, and becomes the nearest one possible.
+
 Light and dark colours follow the desktop, also while the app runs. Everything can be
 reached with Tab, the arrow keys and Space.
 
@@ -21,8 +31,8 @@ it, and changes the cooling only when you ask.
 
 The app needs a driver with protocol 4 or newer. With an older one it still shows
 the readings, but asks for an update and can't switch profiles. Custom curves also
-need a driver built with curve support. Without it the built-in modes still work
-and the window says why curves are unavailable.
+need a driver built with curve support. Without it the built-in modes still work, and
+custom profiles can be looked at but not changed, with the reason in the window.
 
 ---
 
@@ -61,7 +71,7 @@ src/
   main.cpp            wires everything together
   core/               no widgets, unit-testable
     Protocol          modes, socket path, timeouts, answer parsers
-    Curve             fan curves and their limits
+    Curve             fan curves, their limits, and what moving a point does
     DriverClient      one QLocalSocket request per connection, through a single queue
     DriverState       polls STATUS, learns CAPS, works out health
     Diagnostics       socket failure -> what is wrong and how to fix it
@@ -80,7 +90,8 @@ src/
     ActiveNote        the running profile is unknown, or not as saved
     ProfileList       the profiles to choose from
     ProfilePage       the selected profile, its curves, Apply
-    CurveChart        one draggable curve
+    CurveEditor       edits three curves, reports each finished edit, stores nothing
+    CurveChart        the chart in it: draws the curves, moves points by mouse and keys
     ProfileActions    the dialogs to create, copy, rename and delete
     SettingsButton    the gear menu: tray, start at login, versions
     Theme             all colours and control styles, light and dark
@@ -112,7 +123,7 @@ design rather than just the code:
 - **`OK` means the cooler took it**, and `OK saved=0` that the driver will forget it
   on a restart, which the UI warns about.
 - **A custom profile is one `PROFILE` command**, all or nothing. `curves=1` in `CAPS`
-  is what enables the curve editor; validate before sending.
+  is what enables the curve editor, which is read-only otherwise; validate before sending.
 - **The daemon is authoritative.** It keeps its own mode or profile across restarts,
   so the UI stores no "active profile" and never sends one unasked. A change made
   outside the app is shown, never fought.

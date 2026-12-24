@@ -10,7 +10,7 @@ class QToolButton;
 
 namespace coreliquid {
 
-class CurveChart;
+class CurveEditor;
 class DriverState;
 class ElidedLabel;
 class ProfileController;
@@ -29,13 +29,14 @@ signals:
     void duplicateRequested(const QString &id);
     void renameRequested(const QString &id);
     void deleteRequested(const QString &id);
-    /// The user has changed a curve. The reason is empty if it was saved.
-    void curvesEdited(const QString &reason);
+    /// The user has changed a curve, and it was saved.
+    void curvesEdited();
 
 private:
     void refresh();
+    void refreshTemperature();
     void refreshApply();
-    void saveEditedCurves();
+    QString readOnlyReason() const;
 
     DriverState *m_driver;
     ProfileStore *m_store;
@@ -45,11 +46,8 @@ private:
     QPushButton *m_duplicate;
     QToolButton *m_more;
     QLabel *m_detail;
-    QWidget *m_editor;
-    CurveChart *m_radiator;
-    CurveChart *m_waterblock;
-    CurveChart *m_pump;
-    QLabel *m_curveNote;
+    CurveEditor *m_editor;
+    QLabel *m_curveNote; ///< On built-in profiles, why there are no others
     QPushButton *m_apply;
     bool m_focusApplyAgain = false; ///< It had the focus when it was disabled
 };

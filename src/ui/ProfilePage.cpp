@@ -3,7 +3,7 @@
 #include "core/DriverState.h"
 #include "core/ProfileController.h"
 #include "core/ProfileStore.h"
-#include "ui/CurveChart.h"
+#include "ui/CurveEditor.h"
 #include "ui/ElidedLabel.h"
 #include "ui/Glyph.h"
 
@@ -51,10 +51,7 @@ ProfilePage::ProfilePage(
     , m_duplicate(new QPushButton(tr("Duplicate"), this))
     , m_more(new QToolButton(this))
     , m_detail(new QLabel(this))
-    , m_editor(new QWidget(this))
-    , m_radiator(new CurveChart(FanGroup::Radiator, tr("Radiator fans"), m_editor))
-    , m_waterblock(new CurveChart(FanGroup::Waterblock, tr("Waterblock fan"), m_editor))
-    , m_pump(new CurveChart(FanGroup::Pump, tr("Pump"), m_editor))
+    , m_editor(new CurveEditor(this))
     , m_curveNote(new QLabel(this))
     , m_apply(new QPushButton(tr("Apply"), this))
 {
@@ -87,12 +84,10 @@ ProfilePage::ProfilePage(
     m_curveNote->setText(tr("Custom fan curves are not available yet: the installed driver "
                             "does not support them. The built-in modes still work."));
 
-    auto *charts = new QHBoxLayout(m_editor);
-    charts->setContentsMargins(0, 0, 0, 0);
-    for (CurveChart *chart : { m_radiator, m_waterblock, m_pump }) {
-        charts->addWidget(chart);
-        connect(chart, &CurveChart::curveEdited, this, &ProfilePage::saveEditedCurves);
-    }
+    connect(m_editor, &CurveEditor::edited, this, [this](const FanCurves &curves) {
+        if (m_store->updateCurves(m_id, curves))
+            emit curvesEdited();
+    });
 
     m_apply->setProperty("primary", true);
     connect(m_apply, &QPushButton::clicked, this, [this] { m_controller->apply(m_id); });
@@ -112,6 +107,7 @@ ProfilePage::ProfilePage(
 
     // A STATUS can settle the outcome of an apply, or reveal an outside change
     connect(driver, &DriverState::statusChanged, this, &ProfilePage::refreshApply);
+    connect(driver, &DriverState::statusChanged, this, &ProfilePage::refreshTemperature);
     connect(driver, &DriverState::capsChanged, this, &ProfilePage::refresh);
     connect(driver, &DriverState::healthChanged, this, &ProfilePage::refresh);
     connect(store, &ProfileStore::changed, this, &ProfilePage::refresh);
@@ -121,6 +117,9 @@ ProfilePage::ProfilePage(
 
 void ProfilePage::setProfile(const QString &id)
 {
+    // What isn't finished belongs to the profile shown until now
+    if (id != m_id)
+        m_editor->cancelEdit();
     m_id = id;
     refresh();
 }
@@ -131,9 +130,11 @@ void ProfilePage::refresh()
     const bool curvesSupported = m_driver->caps().curves;
     const bool custom = profile && profile->isCustom();
 
-    m_editor->setVisible(custom && curvesSupported);
+    m_editor->setVisible(custom);
+    m_editor->setReadOnly(!curvesSupported);
     // Until connected, what the driver supports isn't known. The banner covers an old one.
-    m_curveNote->setVisible(m_driver->isConnected() && !m_driver->isOutdated() && !curvesSupported);
+    m_curveNote->setVisible(
+        !custom && m_driver->isConnected() && !m_driver->isOutdated() && !curvesSupported);
 
     m_title->setText(profile ? profile->name : QString());
     m_duplicate->setVisible(custom);
@@ -141,16 +142,36 @@ void ProfilePage::refresh()
     m_more->setVisible(custom);
 
     if (custom) {
-        m_radiator->setCurve(profile->curves->radiator);
-        m_waterblock->setCurve(profile->curves->waterblock);
-        m_pump->setCurve(profile->curves->pump);
-        m_detail->setText(tr("Drag the points to shape each curve. Changes are saved "
-                             "automatically; press Apply to send them to the cooler."));
+        m_editor->setCurves(*profile->curves);
+        m_detail->setText(curvesSupported
+                ? tr("Drag a point, or move it with the arrow keys and choose another with Page "
+                     "Up and Page Down. Changes are saved automatically; press Apply to send "
+                     "them to the cooler.")
+                : readOnlyReason());
     }
     else if (profile) {
         m_detail->setText(modeDescription(profile->mode));
     }
+    refreshTemperature();
     refreshApply();
+}
+
+QString ProfilePage::readOnlyReason() const
+{
+    if (!m_driver->isConnected())
+        return tr("Read-only until the driver is connected.");
+    return m_driver->isOutdated()
+        ? tr("Read-only: please update the driver to use custom fan curves.")
+        : tr("Read-only: the installed driver does not support custom fan curves. The built-in "
+             "modes still work.");
+}
+
+void ProfilePage::refreshTemperature()
+{
+    // The last reading is out of date while the driver can't be reached
+    const std::optional<DriverStatus> &status = m_driver->status();
+    m_editor->setTemperature(
+        m_driver->isConnected() && status ? status->temperature : std::nullopt);
 }
 
 void ProfilePage::refreshApply()
@@ -165,15 +186,6 @@ void ProfilePage::refreshApply()
     if (enabled && std::exchange(m_focusApplyAgain, false))
         m_apply->setFocus();
     m_apply->setToolTip(reason);
-}
-
-void ProfilePage::saveEditedCurves()
-{
-    const FanCurves curves { m_radiator->curve(), m_waterblock->curve(), m_pump->curve() };
-    const QString reason = validateCurves(curves);
-    if (reason.isEmpty())
-        m_store->updateCurves(m_id, curves);
-    emit curvesEdited(reason);
 }
 
 } // namespace coreliquid

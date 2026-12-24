@@ -101,7 +101,7 @@ MainWindow::MainWindow(DriverState *driver, ServiceControl *service, ProfileStor
     connect(list, &ProfileList::selectionChanged, this, [this] { m_problems->showNotice({ }); });
     page->setProfile(list->selectedId());
 
-    connect(page, &ProfilePage::curvesEdited, m_problems, &ProblemArea::showNotice);
+    connect(page, &ProfilePage::curvesEdited, this, [this] { m_problems->showNotice({ }); });
     connect(activeNote, &ActiveNote::addRequested, this, [this, controller] {
         m_problems->showNotice({ });
         controller->addActive();

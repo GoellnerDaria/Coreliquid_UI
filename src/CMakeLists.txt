@@ -41,6 +41,8 @@ add_library(coreliquid_widgets STATIC
         ui/ActiveNote.h
         ui/CurveChart.cpp
         ui/CurveChart.h
+        ui/CurveEditor.cpp
+        ui/CurveEditor.h
         ui/ElidedLabel.cpp
         ui/ElidedLabel.h
         ui/ErrorBanner.cpp

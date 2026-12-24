@@ -43,14 +43,33 @@ QPushButton[primary="true"]:enabled { color: @onAccent; background: @accentFill;
 QPushButton[primary="true"]:enabled:hover { background: @accentFillHover; }
 QPushButton[primary="true"]:focus { border-color: @text; }
 
-QLineEdit {
+QRadioButton {
+    color: @text;
+    background: @button;
+    border: 2px solid transparent;
+    border-radius: 7px;
+    padding: 4px 12px 4px 4px; /* The spacing is there twice, for the hidden indicator too */
+    spacing: 8px;
+}
+QRadioButton::indicator { width: 0; height: 0; image: none; border: none; }
+QRadioButton:hover { background: @buttonHover; }
+QRadioButton:checked { background: @selection; border-color: @inputBorder; }
+QRadioButton:focus { border-color: @accent; }
+
+QLineEdit, QSpinBox {
     color: @text;
     background: @card;
     border: 1px solid @inputBorder;
     border-radius: 6px;
     padding: 5px;
 }
-QLineEdit:focus { border: 2px solid @accent; padding: 4px; }
+QLineEdit:focus, QSpinBox:focus { border: 2px solid @accent; padding: 4px; }
+QSpinBox:disabled { color: @mutedText; background: @button; border-color: @button; }
+QSpinBox QLineEdit, QSpinBox QLineEdit:focus {
+    background: transparent;
+    border: none;
+    padding: 0;
+}
 
 QListView { color: @text; background: transparent; border: none; outline: none; }
 
@@ -88,6 +107,7 @@ const Colors &lightColors()
         .button = 0xe9ecf0,
         .buttonHover = 0xdce1e7,
         .selection = 0xe3ecfd,
+        .forbidden = 0xe9ecf0,
         .accent = 0x2563eb,
         .accentFill = 0x2563eb,
         .accentFillHover = 0x1d55d0,
@@ -112,6 +132,7 @@ const Colors &darkColors()
         .button = 0x2e333b,
         .buttonHover = 0x3a404a,
         .selection = 0x26344f,
+        .forbidden = 0x2e333b,
         .accent = 0x8ab4ff,
         .accentFill = 0x2f6bed,
         .accentFillHover = 0x2a62dc,
@@ -167,6 +188,7 @@ QString styleSheetFor(const Colors &colors)
         { QStringLiteral("inputBorder"), colors.inputBorder },
         { QStringLiteral("button"), colors.button },
         { QStringLiteral("buttonHover"), colors.buttonHover },
+        { QStringLiteral("selection"), colors.selection },
         { QStringLiteral("accent"), colors.accent },
         { QStringLiteral("accentFill"), colors.accentFill },
         { QStringLiteral("accentFillHover"), colors.accentFillHover },
