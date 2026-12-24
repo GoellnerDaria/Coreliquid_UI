@@ -100,7 +100,8 @@ fi
 # --- install ----------------------------------------------------------------
 if [[ $DO_INSTALL -eq 1 ]]; then
     info "installing to $INSTALL_PREFIX"
-    if [[ -w $INSTALL_PREFIX ]]; then
+    # A new prefix may be ours to create, and then needs no sudo
+    if mkdir -p "$INSTALL_PREFIX" 2>/dev/null && [[ -w $INSTALL_PREFIX ]]; then
         "$CMAKE" --install "$BUILD_DIR"
     else
         sudo "$CMAKE" --install "$BUILD_DIR"
