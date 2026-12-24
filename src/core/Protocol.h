@@ -2,8 +2,8 @@
 
 // Constants and vocabulary of the coreliquid_driver control protocol.
 // The protocol itself is documented in ../../interface.md - read it before
-// touching anything in this directory.  Nothing here talks to the socket; the
-// client (DriverClient) is still to be written.
+// touching anything in this directory.  Nothing here talks to the socket,
+// that is DriverClient's job.
 
 #include "core/Curve.h"
 
@@ -40,6 +40,13 @@ struct DriverStatus {
     Mode mode = Mode::Smart;
     std::optional<int> temperature;  ///< Empty until the daemon's first sensor read
     std::optional<FanSpeeds> speeds;
+    QString profileId;  ///< Only with Mode::Customize. Empty if the daemon gave no usable ID.
+};
+
+/// The daemon's copy of the last custom profile, from GETPROFILE.
+struct StoredProfile {
+    QString id;
+    FanCurves curves;
 };
 
 /// Default control socket path. Overridden by $CORELIQUID_SOCKET.
@@ -69,13 +76,18 @@ QVector<Mode> settableModes();
 /// True for the firmware modes (0, 1, 2, 4, 5).
 bool isSettable(Mode mode);
 
+/// The oldest protocol with PROFILE and with the active profile in STATUS.
+inline constexpr int kRequiredProtocol = 4;
+
 /// What a daemon supports. The defaults describe a daemon without CAPS.
 struct DriverCaps {
     int version = 1;
     QVector<Mode> modes = settableModes();
-    bool persist = false;
     bool curves = false;
     bool rpm = false;
+
+    bool isOutdated() const { return version < kRequiredProtocol; }
+    bool operator==(const DriverCaps &) const = default;
 };
 
 /// Parses a STATUS answer permissively, so added fields don't break it.
@@ -83,8 +95,14 @@ struct DriverCaps {
 std::optional<DriverStatus> parseStatus(const QString &answer);
 
 /// Parses a CAPS answer. Anything but OK, as from a daemon that predates CAPS,
-/// yields the version 1 defaults.
+/// yields the version 1 defaults, and so does one without a readable version.
 DriverCaps parseCaps(const QString &answer);
+
+/// Parses a GETPROFILE answer. Empty unless the ID and all three curves are there.
+std::optional<StoredProfile> parseStoredProfile(const QString &answer);
+
+/// True for an ID the daemon takes: 1 to 36 characters from A-Z a-z 0-9 _ -
+bool isValidProfileId(const QString &id);
 
 /// Human-readable name, e.g. "Silent". Unknown values render as "Mode <n>".
 QString modeName(Mode mode);

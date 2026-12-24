@@ -1,7 +1,8 @@
 #pragma once
 
 // Saved profiles. The built-in ones wrap the firmware modes and can't be
-// changed; custom ones hold fan curves and persist in QSettings.
+// changed; custom ones hold fan curves and persist in QSettings. Which profile is
+// active isn't kept here, that is the daemon's to say.
 
 #include "core/Curve.h"
 #include "core/Protocol.h"
@@ -36,13 +37,13 @@ public:
     QVector<Profile> profiles() const;
     std::optional<Profile> profile(const QString &id) const;
 
-    QString activeId() const;
-    void setActiveId(const QString &id);
-
     /// Each of these is refused on a built-in or unknown profile. Return the id
     /// of the new profile, or whether anything changed.
     QString create(const QString &name, const FanCurves &curves);
     QString duplicate(const QString &id, const QString &name);
+    /// Adds a profile that already has an ID, so that the daemon's reports of it are
+    /// recognised. Refused if the daemon wouldn't take the ID or it is in use.
+    bool add(const QString &id, const QString &name, const FanCurves &curves);
     bool rename(const QString &id, const QString &name);
     bool updateCurves(const QString &id, const FanCurves &curves);
     bool remove(const QString &id);
@@ -53,6 +54,8 @@ signals:
 private:
     void load();
     void save();
+    /// Whether a profile can live under this ID: the daemon takes it, and it is free.
+    bool isUsableId(const QString &id) const;
     int customIndex(const QString &id) const;
 
     QSettings m_settings;

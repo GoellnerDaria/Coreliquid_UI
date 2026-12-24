@@ -7,8 +7,13 @@ A tray application showing live temperature and fan speeds, switching between
 the cooler's built-in modes and saved custom fan curves, and explaining in the
 window itself whatever is wrong with the driver.
 
-Custom curves need a driver built with curve support. Without it the built-in
-modes still work and the window says why curves are unavailable.
+The daemon decides what is active. The app shows what it reports, whoever changed
+it, and changes the cooling only when you ask.
+
+The app needs a driver with protocol 4 or newer. With an older one it still shows
+the readings, but asks for an update and can't switch profiles. Custom curves also
+need a driver built with curve support. Without it the built-in modes still work
+and the window says why curves are unavailable.
 
 ---
 
@@ -31,7 +36,7 @@ modes still work and the window says why curves are unavailable.
 | Compiler | anything with C++20 (GCC 13+, Clang 16+) |
 | CMake | ≥ 3.21 |
 | Qt | ≥ 6.5 — Core, Gui, Widgets, Network; Test and Svg for the extras |
-| Runtime | membership in the `coreliquid` group, and the daemon running with `startd` |
+| Runtime | membership in the `coreliquid` group, and a daemon with protocol 4, running with `startd` |
 
 Widgets, not QML: the goal is a lightweight, fast-starting tray app, and this
 UI is a handful of controls with no need for a QML engine in the process.
@@ -53,7 +58,7 @@ src/
     Diagnostics       socket failure -> what is wrong and how to fix it
     ServiceControl    systemd over D-Bus, so polkit prompts correctly
     ProfileStore      built-in and custom profiles, in QSettings
-    ProfileController applies profiles, keeps "active" honest
+    ProfileController applies profiles, names what the daemon reports as active
     SingleInstance    a second launch shows the first window
     Autostart         the start-at-login entry
   ui/
@@ -87,9 +92,13 @@ design rather than just the code:
   on a restart, which the UI warns about.
 - **A custom profile is one `PROFILE` command**, all or nothing. `curves=1` in `CAPS`
   is what enables the curve editor; validate before sending.
-- **The daemon is authoritative.** One with `persist=1` keeps its own mode; only
-  a daemon without it gets the user's choice re-applied when it comes back. A
-  change made outside the app is shown, never fought.
+- **The daemon is authoritative.** It keeps its own mode or profile across restarts,
+  so the UI stores no "active profile" and never sends one unasked. A change made
+  outside the app is shown, never fought.
+- **`STATUS` names the custom profile, not its curves.** While a saved profile is
+  active, the UI also reads `GETPROFILE` with every poll and says if the curves differ.
+- **Below `version=4` in `CAPS`, or without `CAPS`, switching is disabled.** The UI
+  keeps asking such a daemon, so an update is noticed without restarting the app.
 - **Failure modes are distinct UI states**, each with a different fix:
   not running (`ENOENT`) / not permitted (`EACCES`) / stale socket
   (`ECONNREFUSED`) / not responding (timeout). The "added to the group but not
@@ -101,7 +110,12 @@ design rather than just the code:
 
 The five built-in profiles are the firmware modes and can't be changed. A custom
 profile holds three curves of seven points: radiator fans, waterblock fan, pump.
-Edits are saved as you make them and reach the cooler when you press Apply.
+Edits are saved as you make them and reach the cooler when you press Apply. While
+the running curves differ from the saved ones, the window says so and offers to
+apply the saved version.
+
+A custom profile that was applied by something else shows as "Unknown custom
+profile". **Add to my profiles** saves it under the ID it already has.
 
 The limits (pump at least 60 %, fans at least 20 %, 100 % by 85 °C) are enforced
 by the daemon for every client, and by the editor so a bad curve can't be drawn.
@@ -115,7 +129,8 @@ CORELIQUID_SOCKET=/tmp/coreliquid-mock.sock ./build/debug/src/coreliquid-ui
 
 `./build.sh --run --mock` does both. The mock reproduces the quirks that matter:
 one command per connection, the 200 ms limit on a request, `temp=0` before the first
-read, the curve limits. `--old` acts like a daemon without `CAPS`, `--no-curves`
+read, the curve limits. `--old` acts like a daemon without `CAPS`, `--v3` like the
+last one before `PROFILE`, with `version=3` in `CAPS`, `--no-curves`
 like one built without curve support, and `--unsaved` like one that can't save a
 change. To exercise the error paths: kill it (→ `ENOENT`),
 `chmod 000` the socket (→ `EACCES`), or `touch` a plain file at the path

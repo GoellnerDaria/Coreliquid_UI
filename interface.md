@@ -240,8 +240,12 @@ mode.
 What this daemon supports. `version` goes up when the command set changes. `modes`
 lists what `MODE` accepts. `curves=1` means that `PROFILE` works, and `rpm=1` that
 speed readings are currently arriving. A daemon that answers `ERR unknown command`
-predates this command: treat it as version 1, mode switching only, nothing
-persisted.
+predates this command.
+
+The UI needs version 4. For anything older, or an `OK` without a readable `version`,
+it asks for an update and doesn't offer to switch profiles. No answer at all, such as
+a timeout, says nothing about the version. Ask again on every reconnect, and keep
+asking a daemon that is too old: an update can restart it between two polls.
 
 ### `PROFILE <id> <radiator> <waterblock> <pump>`
 
@@ -278,7 +282,9 @@ active and saved. The reasons are `ERR bad id`, `ERR bad <group> curve <reason>`
 
 The last custom profile that was applied, in the form `PROFILE` takes. It is kept
 while a built-in mode is active, so check `mode` in `STATUS` to know whether it is
-running. `ERR no profile configured` until there is one, and
+running. `STATUS` looks the same when an ID is applied again with other curves, so
+this is the only way to notice that. The profile can also change between a `STATUS` and
+this request, so check `id`. `ERR no profile configured` until there is one, and
 `ERR curves unsupported` from a daemon built without curves.
 
 ### Anything else
@@ -659,9 +665,8 @@ built-in mode selected, and the last custom profile. That file belongs to the
 daemon, don't read or write it. Daemons before version 4 used the files `mode` and
 `curves` next to it, which are ignored now.
 
-A daemon without `CAPS` keeps the mode in memory only, so on restart it reverts
-to its `-M` value. A UI has to re-apply its choice whenever such a daemon
-reappears.
+So a UI never sends its last choice again when the daemon reappears. It shows what
+`STATUS` reports and changes the cooling only when the user asks.
 
 ### 11.3 Not available at all
 
@@ -701,7 +706,8 @@ existing clients keep working, and keep answers on one line under 256 bytes.
 
 `tools/mock_daemon.py` speaks the exact protocol, including one-command-per-connection,
 the 200 ms limit on a request and the curve limits. Run it with `--old` to act like a
-daemon without `CAPS`, `--no-curves` for one built without curve support, or
+daemon without `CAPS`, `--v3` for the last one before `PROFILE`, which answers `CAPS`
+with `version=3`, `--no-curves` for one built without curve support, or
 `--unsaved` for one that can't save and answers every change with `OK saved=0`.
 
 Point your client at `/tmp/coreliquid-mock.sock` — make the path a constructor
@@ -718,8 +724,12 @@ To exercise the error paths: kill the mock (→ `ENOENT`), `chmod 000` the socke
 - [ ] Five selectable modes; mode 3 only through a custom profile, when `CAPS` allows it.
 - [ ] Live temperature from `STATUS`, polled every 1–2 s, on a worker thread.
 - [ ] `temp=0` rendered as "—" (no reading yet), not as 0 °C.
-- [ ] Optimistic mode switch, reconciled against the next `STATUS` — the daemon
-      is authoritative, and another client or a restart can change the mode.
+- [ ] What is active comes from the daemon only: `mode` and `profile` in `STATUS`, or
+      its `OK` to a change. Another client can change it at any time.
+- [ ] A mode or profile is sent only when the user asks, never on a reconnect.
+- [ ] An unknown `profile` ID is named as such, and can be saved through `GETPROFILE`.
+- [ ] Running curves that differ from the saved ones are pointed out.
+- [ ] Below `version=4`: "Please update the driver", and no switching.
 - [ ] Distinct states for: not running / not permitted / not responding /
       healthy, each with the concrete command that fixes it.
 - [ ] The "in the group but not logged in again yet" case called out separately.
@@ -728,4 +738,3 @@ To exercise the error paths: kill the mock (→ `ENOENT`), `chmod 000` the socke
 - [ ] Requests serialized through one queue; never concurrent connections.
 - [ ] Socket path configurable, for the mock and for non-standard installs.
 - [ ] Curve pictures from `pictures/` as tooltips or a detail panel.
-- [ ] Re-apply the saved mode when a daemon without `persist=1` reappears.

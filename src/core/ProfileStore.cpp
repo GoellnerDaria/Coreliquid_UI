@@ -7,7 +7,6 @@ namespace coreliquid {
 namespace {
 
     const auto kProfilesKey = QStringLiteral("profiles");
-    const auto kActiveKey = QStringLiteral("activeProfile");
 
 } // namespace
 
@@ -48,7 +47,7 @@ void ProfileStore::load()
         profile.name = m_settings.value(QStringLiteral("name")).toString();
         profile.mode = Mode::Customize;
         profile.curves = curves;
-        if (!profile.id.isEmpty())
+        if (isUsableId(profile.id))
             m_custom.append(profile);
     }
     m_settings.endArray();
@@ -92,18 +91,9 @@ std::optional<Profile> ProfileStore::profile(const QString &id) const
     return std::nullopt;
 }
 
-QString ProfileStore::activeId() const
+bool ProfileStore::isUsableId(const QString &id) const
 {
-    return m_settings.value(kActiveKey).toString();
-}
-
-void ProfileStore::setActiveId(const QString &id)
-{
-    if (id == activeId())
-        return;
-    m_settings.setValue(kActiveKey, id);
-    m_settings.sync();
-    emit changed();
+    return isValidProfileId(id) && customIndex(id) < 0;
 }
 
 int ProfileStore::customIndex(const QString &id) const
@@ -117,16 +107,17 @@ int ProfileStore::customIndex(const QString &id) const
 
 QString ProfileStore::create(const QString &name, const FanCurves &curves)
 {
-    if (name.trimmed().isEmpty() || !validateCurves(curves).isEmpty())
-        return { };
-    Profile profile;
-    profile.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
-    profile.name = name.trimmed();
-    profile.mode = Mode::Customize;
-    profile.curves = curves;
-    m_custom.append(profile);
+    const QString id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    return add(id, name, curves) ? id : QString();
+}
+
+bool ProfileStore::add(const QString &id, const QString &name, const FanCurves &curves)
+{
+    if (!isUsableId(id) || name.trimmed().isEmpty() || !validateCurves(curves).isEmpty())
+        return false;
+    m_custom.append(Profile { id, name.trimmed(), Mode::Customize, curves });
     save();
-    return profile.id;
+    return true;
 }
 
 QString ProfileStore::duplicate(const QString &id, const QString &name)
@@ -161,8 +152,6 @@ bool ProfileStore::remove(const QString &id)
     if (index < 0)
         return false;
     m_custom.removeAt(index);
-    if (activeId() == id)
-        m_settings.remove(kActiveKey);
     save();
     return true;
 }

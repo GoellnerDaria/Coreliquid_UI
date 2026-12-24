@@ -20,22 +20,19 @@ void DriverState::start()
 
 void DriverState::pollNow()
 {
+    // The answer under way may predate whatever the caller wants to see
+    if (m_pollInFlight) {
+        m_pollAgain = true;
+        return;
+    }
     m_timer.stop();
     poll();
 }
 
-void DriverState::schedule(std::chrono::milliseconds delay)
-{
-    m_timer.start(delay);
-}
-
 void DriverState::poll()
 {
-    if (m_pollInFlight)
-        return;
     m_pollInFlight = true;
     m_client->request(QStringLiteral("STATUS"), [this](const DriverReply &reply) {
-        m_pollInFlight = false;
         if (reply.error == TransportError::None && parseStatus(reply.answer))
             handleStatus(reply);
         else
@@ -43,29 +40,50 @@ void DriverState::poll()
     });
 }
 
+void DriverState::finishPoll(std::chrono::milliseconds nextDelay)
+{
+    m_pollInFlight = false;
+    if (m_pollAgain) {
+        m_pollAgain = false;
+        poll();
+    }
+    else {
+        m_timer.start(nextDelay);
+    }
+}
+
 void DriverState::handleStatus(const DriverReply &reply)
 {
     m_status = parseStatus(reply.answer);
-    schedule(kPollInterval);
 
-    if (isConnected()) {
-        emit statusChanged();
+    // Capabilities can differ after any reconnect: the daemon may be a new build. An
+    // update can also restart it between two polls, so keep asking one that lacks
+    // something.
+    if (!isConnected() || m_caps.isOutdated() || !m_caps.curves) {
+        m_client->request(QStringLiteral("CAPS"),
+            [this](const DriverReply &capsReply) { handleCaps(capsReply); });
         return;
     }
+    finishPoll(kPollInterval);
+    emit statusChanged();
+}
 
-    // Capabilities can differ after any reconnect: the daemon may be a new build
-    m_client->request(QStringLiteral("CAPS"), [this](const DriverReply &capsReply) {
-        if (capsReply.error != TransportError::None) {
-            handleFailure(capsReply);
-            return;
-        }
-        m_caps = parseCaps(capsReply.answer);
-        m_failing = false;
-        setHealth(Health::Healthy);
+void DriverState::handleCaps(const DriverReply &reply)
+{
+    // No answer says nothing about the driver's age
+    if (reply.error != TransportError::None) {
+        handleFailure(reply);
+        return;
+    }
+    const DriverCaps caps = parseCaps(reply.answer);
+    const bool changed = caps != m_caps;
+    m_caps = caps;
+    m_failing = false;
+    finishPoll(kPollInterval);
+    setHealth(m_caps.isOutdated() ? Health::DriverOutdated : Health::Healthy);
+    if (changed)
         emit capsChanged();
-        emit reconnected();
-        emit statusChanged();
-    });
+    emit statusChanged();
 }
 
 void DriverState::handleFailure(const DriverReply &reply)
@@ -73,7 +91,7 @@ void DriverState::handleFailure(const DriverReply &reply)
     m_lastError = reply.error;
     m_failing = true;
     setHealth(classifyFailure(reply.error, queryGroupState(), m_unit));
-    schedule(kBackoffInterval);
+    finishPoll(kBackoffInterval);
     emit pollFailed();
 }
 
@@ -101,25 +119,50 @@ QString DriverState::describeError(const DriverReply &reply) const
 
 void DriverState::setMode(Mode mode, Done done)
 {
-    sendChange(modeCommand(mode), std::move(done));
+    DriverStatus outcome;
+    outcome.mode = mode;
+    sendChange(modeCommand(mode), outcome, std::move(done));
 }
 
 void DriverState::setProfile(const QString &id, const FanCurves &curves, Done done)
 {
-    sendChange(profileCommand(id, curves), std::move(done));
+    DriverStatus outcome;
+    outcome.mode = Mode::Customize;
+    outcome.profileId = id;
+    sendChange(profileCommand(id, curves), outcome, std::move(done));
 }
 
-void DriverState::sendChange(const QString &command, Done done)
+void DriverState::sendChange(const QString &command, const DriverStatus &outcome, Done done)
 {
-    m_client->request(command, [this, done = std::move(done)](const DriverReply &reply) {
+    m_client->request(command, [this, outcome, done = std::move(done)](const DriverReply &reply) {
         ChangeResult result;
-        if (reply.isOk())
+        if (reply.isOk()) {
             result.saved = !isUnsaved(reply.answer);
-        else
+            // OK is the daemon saying what is active now, as good as a STATUS
+            if (m_status) {
+                m_status->mode = outcome.mode;
+                m_status->profileId = outcome.profileId;
+            }
+        }
+        else {
             result.error = describeError(reply);
+        }
         done(result);
         pollNow();
     });
+}
+
+void DriverState::readProfile(ProfileRead done)
+{
+    m_client->request(
+        QStringLiteral("GETPROFILE"), [this, done = std::move(done)](const DriverReply &reply) {
+            if (!reply.isOk()) {
+                done(std::nullopt, describeError(reply));
+                return;
+            }
+            const std::optional<StoredProfile> profile = parseStoredProfile(reply.answer);
+            done(profile, profile ? QString() : describeHealth(Health::ProtocolError).title);
+        });
 }
 
 } // namespace coreliquid

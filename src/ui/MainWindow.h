@@ -36,11 +36,13 @@ private:
     void buildUi();
     void refreshAll();
     void refreshReadings();
+    void refreshActive();
     void refreshList();
     void refreshSelection();
     void showNotice(const QString &text);
 
     QString selectedId() const;
+    void select(const QString &id);
     void createProfile();
     void duplicateProfile();
     void renameProfile();
@@ -57,6 +59,9 @@ private:
     QLabel *m_temperature = nullptr;
     QLabel *m_active = nullptr;
     QLabel *m_speeds = nullptr;
+    QLabel *m_activeNote = nullptr;
+    QPushButton *m_addActive = nullptr;
+    QPushButton *m_applySaved = nullptr;
     QLabel *m_notice = nullptr;
     QListWidget *m_list = nullptr;
     QPushButton *m_new = nullptr;
@@ -73,6 +78,7 @@ private:
     QCheckBox *m_closeToTray = nullptr;
     QCheckBox *m_autostart = nullptr;
     bool m_refreshingList = false;
+    bool m_selectActive = true; ///< Until the daemon has first said what is active
 };
 
 } // namespace coreliquid

@@ -42,7 +42,6 @@ private slots:
             ProfileStore store(file());
             id = store.create(QStringLiteral("Night"), curves);
             QVERIFY(!id.isEmpty());
-            store.setActiveId(id);
         }
         ProfileStore reopened(file());
         const auto profile = reopened.profile(id);
@@ -50,7 +49,6 @@ private slots:
         QCOMPARE(profile->name, QStringLiteral("Night"));
         QCOMPARE(*profile->curves, curves);
         QCOMPARE(profile->mode, Mode::Customize);
-        QCOMPARE(reopened.activeId(), id);
     }
 
     void updateRenameDuplicateDelete()
@@ -70,10 +68,8 @@ private slots:
         QVERIFY(!copy.isEmpty() && copy != id);
         QCOMPARE(*store.profile(copy)->curves, changed);
 
-        store.setActiveId(id);
         QVERIFY(store.remove(id));
         QVERIFY(!store.profile(id));
-        QVERIFY(store.activeId().isEmpty());
         QVERIFY(store.profile(copy));
     }
 
@@ -93,6 +89,49 @@ private slots:
     {
         ProfileStore store(file());
         QVERIFY(store.create(QStringLiteral("   "), defaultFanCurves()).isEmpty());
+    }
+
+    void profileCanBeAddedUnderAGivenId()
+    {
+        const QString id = QStringLiteral("from-ctl");
+        {
+            ProfileStore store(file());
+            QVERIFY(store.add(id, QStringLiteral("Night"), defaultFanCurves()));
+        }
+        const ProfileStore reopened(file());
+        QCOMPARE(reopened.profile(id)->name, QStringLiteral("Night"));
+        QCOMPARE(*reopened.profile(id)->curves, defaultFanCurves());
+    }
+
+    void addRefusesWhatCouldNotBeRecognisedOrApplied()
+    {
+        ProfileStore store(file());
+        const QString name = QStringLiteral("Night");
+        QVERIFY(!store.add(QString(), name, defaultFanCurves()));
+        QVERIFY(!store.add(builtinProfileId(Mode::Smart), name, defaultFanCurves()));
+        QVERIFY(!store.add(QStringLiteral("two words"), name, defaultFanCurves()));
+        FanCurves bad = defaultFanCurves();
+        bad.pump[0].duty = 10;
+        QVERIFY(!store.add(QStringLiteral("a"), name, bad));
+
+        QVERIFY(store.add(QStringLiteral("a"), name, defaultFanCurves()));
+        QVERIFY(!store.add(QStringLiteral("a"), QStringLiteral("Again"), defaultFanCurves()));
+        QCOMPARE(store.profile(QStringLiteral("a"))->name, name);
+    }
+
+    void settingsWithTheOldActiveProfileStillLoad()
+    {
+        QString id;
+        {
+            ProfileStore store(file());
+            id = store.create(QStringLiteral("Night"), defaultFanCurves());
+            QSettings settings(file(), QSettings::IniFormat);
+            settings.setValue(QStringLiteral("activeProfile"), id);
+        }
+        ProfileStore store(file());
+        QVERIFY(store.profile(id));
+        QVERIFY(store.rename(id, QStringLiteral("Evening")));
+        QCOMPARE(ProfileStore(file()).profile(id)->name, QStringLiteral("Evening"));
     }
 
     void damagedEntriesAreDropped()

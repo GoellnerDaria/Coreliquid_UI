@@ -66,10 +66,10 @@ private slots:
 
     void everyProblemExplainsItself()
     {
-        for (Health health :
-            { Health::NotInstalled, Health::NotRunning, Health::ServiceFailed, Health::GroupMissing,
-                Health::NotInGroup, Health::NeedsRelogin, Health::SocketRestricted,
-                Health::StaleSocket, Health::NotResponding, Health::ProtocolError }) {
+        for (Health health : { Health::NotInstalled, Health::NotRunning, Health::ServiceFailed,
+                 Health::GroupMissing, Health::NotInGroup, Health::NeedsRelogin,
+                 Health::SocketRestricted, Health::StaleSocket, Health::NotResponding,
+                 Health::ProtocolError, Health::DriverOutdated }) {
             const HealthReport report = describeHealth(health);
             QVERIFY(!report.title.isEmpty());
             QVERIFY(!report.message.isEmpty());

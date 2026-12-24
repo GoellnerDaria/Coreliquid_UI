@@ -9,8 +9,11 @@
 #include "ui/CurveChart.h"
 #include "ui/ErrorBanner.h"
 #include "ui/MainWindow.h"
+#include "ui/TrayController.h"
 
+#include <QAction>
 #include <QLabel>
+#include <QListWidget>
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QPushButton>
@@ -36,10 +39,11 @@ public:
             connect(client, &QLocalSocket::readyRead, this, [this, client] {
                 const QByteArray command = client->readAll().trimmed();
                 client->write(command == "CAPS" ? caps.toLatin1()
-                        : command == "STATUS"
-                        ? QByteArray("OK mode=5 temp=48 pump=1694 fan1=1000 fan2=1001 "
-                                     "fan3=1002 wbfan=589")
-                        : change);
+                        : command == "STATUS"   ? "OK " + active
+                            + " temp=48 pump=1694 fan1=1000 fan2=1001 "
+                              "fan3=1002 wbfan=589"
+                        : command == "GETPROFILE" ? stored
+                                                  : change);
                 client->write("\n");
                 client->flush();
                 client->disconnectFromServer();
@@ -49,6 +53,8 @@ public:
     }
 
     QString caps;
+    QByteArray active = "mode=5";
+    QByteArray stored = "ERR no profile configured";
     QByteArray change = "OK"; ///< The answer to MODE and PROFILE
 
 private:
@@ -66,9 +72,31 @@ void grab(QWidget &widget, const char *name)
 template<typename T> T *labelWith(QWidget &root, const QString &text)
 {
     const QList<T *> widgets = root.findChildren<T *>();
+    // "Apply" is also the start of "Apply saved version"
+    for (T *widget : widgets) {
+        if (widget->text() == text)
+            return widget;
+    }
     for (T *widget : widgets) {
         if (widget->text().contains(text))
             return widget;
+    }
+    return nullptr;
+}
+
+QByteArray storedProfile(const QByteArray &id, const FanCurves &curves)
+{
+    return "OK id=" + id + " radiator=" + serializeCurve(curves.radiator).toLatin1()
+        + " waterblock=" + serializeCurve(curves.waterblock).toLatin1()
+        + " pump=" + serializeCurve(curves.pump).toLatin1();
+}
+
+QAction *trayAction(const TrayController &tray, const QString &text)
+{
+    const QList<QAction *> actions = tray.menu()->actions();
+    for (QAction *action : actions) {
+        if (action->text() == text)
+            return action;
     }
     return nullptr;
 }
@@ -174,9 +202,8 @@ private slots:
         ProfileController controller(&state, &store);
         MainWindow window(&state, &service, &store, &controller);
         window.show();
-        QSignalSpy connected(&state, &DriverState::reconnected);
         state.start();
-        QTRY_COMPARE_WITH_TIMEOUT(connected.size(), 1, 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(state.isConnected(), 3000);
         QCoreApplication::processEvents();
 
         QVERIFY(labelWith<QLabel>(window, QStringLiteral("does not support"))->isVisible());
@@ -197,9 +224,8 @@ private slots:
         ProfileController controller(&state, &store);
         MainWindow window(&state, &service, &store, &controller);
         window.show();
-        QSignalSpy connected(&state, &DriverState::reconnected);
         state.start();
-        QTRY_COMPARE_WITH_TIMEOUT(connected.size(), 1, 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(state.isConnected(), 3000);
 
         const QString notice = QStringLiteral("could not save it");
         controller.apply(builtinProfileId(Mode::Smart));
@@ -222,18 +248,99 @@ private slots:
         ServiceControl service;
         ProfileStore store(m_dir.filePath(QStringLiteral("c.ini")));
         const QString id = store.create(QStringLiteral("Night"), defaultFanCurves());
-        store.setActiveId(id);
+        daemon.active = "mode=3 profile=" + id.toLatin1();
         ProfileController controller(&state, &store);
         MainWindow window(&state, &service, &store, &controller);
         window.show();
-        QSignalSpy connected(&state, &DriverState::reconnected);
         state.start();
-        QTRY_COMPARE_WITH_TIMEOUT(connected.size(), 1, 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(state.isConnected(), 3000);
         QCoreApplication::processEvents();
 
         QVERIFY(labelWith<QPushButton>(window, QStringLiteral("New"))->isEnabled());
         QVERIFY(labelWith<QLabel>(window, QStringLiteral("1694 RPM")));
+        QVERIFY(labelWith<QLabel>(window, QStringLiteral("Active: Night")));
+        // The active profile is what the window opens on
+        QCOMPARE(window.findChild<QListWidget *>()->currentItem()->text(), QStringLiteral("Night"));
         grab(window, "curves");
+    }
+
+    void outdatedDriverDisablesSwitchingInWindowAndTray()
+    {
+        Daemon daemon(sock(), QStringLiteral("ERR unknown command"));
+        DriverClient client(sock());
+        DriverState state(&client);
+        ServiceControl service;
+        ProfileStore store(m_dir.filePath(QStringLiteral("e.ini")));
+        ProfileController controller(&state, &store);
+        MainWindow window(&state, &service, &store, &controller);
+        TrayController tray(&state, &store, &controller);
+        window.show();
+        state.start();
+        QTRY_VERIFY_WITH_TIMEOUT(state.isConnected(), 3000);
+
+        QVERIFY(labelWith<QLabel>(window, QStringLiteral("Please update the driver"))->isVisible());
+        QVERIFY(!labelWith<QPushButton>(window, QStringLiteral("Apply"))->isEnabled());
+        QVERIFY(!trayAction(tray, QStringLiteral("Silent"))->isEnabled());
+        QVERIFY(trayAction(tray, QStringLiteral("Smart"))->isChecked());
+        grab(window, "outdated");
+
+        daemon.caps = kCapsPlain;
+        state.pollNow();
+        QTRY_VERIFY_WITH_TIMEOUT(
+            labelWith<QPushButton>(window, QStringLiteral("Apply"))->isEnabled(), 3000);
+        QVERIFY(trayAction(tray, QStringLiteral("Silent"))->isEnabled());
+    }
+
+    void unknownProfileIsNamedAndCanBeAdded()
+    {
+        Daemon daemon(sock(), kCapsCurves);
+        daemon.active = "mode=3 profile=from-ctl";
+        daemon.stored = storedProfile("from-ctl", defaultFanCurves());
+        DriverClient client(sock());
+        DriverState state(&client);
+        ServiceControl service;
+        ProfileStore store(m_dir.filePath(QStringLiteral("f.ini")));
+        ProfileController controller(&state, &store);
+        MainWindow window(&state, &service, &store, &controller);
+        window.show();
+        state.start();
+        QTRY_VERIFY_WITH_TIMEOUT(state.isConnected(), 3000);
+
+        QVERIFY(labelWith<QLabel>(window, QStringLiteral("Unknown custom profile")));
+        auto *add = labelWith<QPushButton>(window, QStringLiteral("Add to my profiles"));
+        QVERIFY(add->isVisible());
+        grab(window, "unknown");
+        add->click();
+        QTRY_VERIFY_WITH_TIMEOUT(store.profile(QStringLiteral("from-ctl")), 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(!add->isVisible(), 3000);
+        QCOMPARE(window.findChild<QListWidget *>()->currentItem()->text(),
+            store.profile(QStringLiteral("from-ctl"))->name);
+    }
+
+    void differingCurvesOfferTheSavedVersion()
+    {
+        Daemon daemon(sock(), kCapsCurves);
+        FanCurves running = defaultFanCurves();
+        running.pump[0].duty = 90;
+        DriverClient client(sock());
+        DriverState state(&client);
+        ServiceControl service;
+        ProfileStore store(m_dir.filePath(QStringLiteral("g.ini")));
+        const QByteArray id = store.create(QStringLiteral("Night"), defaultFanCurves()).toLatin1();
+        daemon.active = "mode=3 profile=" + id;
+        daemon.stored = storedProfile(id, running);
+        ProfileController controller(&state, &store);
+        MainWindow window(&state, &service, &store, &controller);
+        window.show();
+        state.start();
+        auto *apply = labelWith<QPushButton>(window, QStringLiteral("Apply saved version"));
+        QTRY_VERIFY_WITH_TIMEOUT(apply->isVisible(), 3000);
+        QVERIFY(labelWith<QLabel>(window, QStringLiteral("differ"))->isVisible());
+        grab(window, "differ");
+
+        daemon.stored = storedProfile(id, defaultFanCurves());
+        apply->click();
+        QTRY_VERIFY_WITH_TIMEOUT(!apply->isVisible(), 3000);
     }
 };
 

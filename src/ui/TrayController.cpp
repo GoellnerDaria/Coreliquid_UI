@@ -30,7 +30,10 @@ TrayController::TrayController(
     connect(driver, &DriverState::healthChanged, this, &TrayController::onHealthChanged);
     connect(driver, &DriverState::capsChanged, this, &TrayController::rebuildMenu);
     connect(store, &ProfileStore::changed, this, &TrayController::rebuildMenu);
-    connect(controller, &ProfileController::stateChanged, this, &TrayController::rebuildMenu);
+    connect(controller, &ProfileController::stateChanged, this, [this] {
+        refreshToolTip();
+        rebuildMenu();
+    });
     connect(controller, &ProfileController::applyFailed, this,
         [this](const QString &name, const QString &reason) {
             m_icon.showMessage(
@@ -53,7 +56,7 @@ void TrayController::rebuildMenu()
     for (const Profile &profile : profiles) {
         QAction *action = m_menu.addAction(profile.name);
         action->setCheckable(true);
-        action->setChecked(profile.id == m_store->activeId());
+        action->setChecked(profile.id == m_controller->activeId());
         action->setEnabled(m_controller->cannotApplyReason(profile).isEmpty());
         group->addAction(action);
         connect(action, &QAction::triggered, this,
@@ -71,8 +74,7 @@ void TrayController::refreshToolTip()
         m_icon.setToolTip(m_driver->health().title);
         return;
     }
-    const std::optional<Profile> active = m_store->profile(m_store->activeId());
-    const QString name = active ? active->name : modeName(status->mode);
+    const QString name = m_controller->activeName();
     m_icon.setToolTip(status->temperature
             ? tr("CoreLiquid: %1 °C, %2").arg(*status->temperature).arg(name)
             : tr("CoreLiquid: %1").arg(name));
@@ -84,7 +86,9 @@ void TrayController::onHealthChanged()
     rebuildMenu();
 
     const HealthReport &report = m_driver->health();
-    const bool isProblem = report.health != Health::Healthy && report.health != Health::Connecting;
+    // An old driver still cools and answers: the window says so, that is enough
+    const bool isProblem = report.health != Health::Healthy && report.health != Health::Connecting
+        && report.health != Health::DriverOutdated;
     if (isProblem && report.health != m_notifiedHealth)
         m_icon.showMessage(report.title, report.message, QSystemTrayIcon::Warning);
     m_notifiedHealth = report.health;

@@ -1,7 +1,8 @@
 #pragma once
 
 // The live view of the daemon: polls STATUS, learns its capabilities on every
-// reconnect, and works out what to tell the user when it can't be reached.
+// reconnect, checks that it is recent enough, and works out what to tell the user when it can't be
+// reached.
 
 #include "core/Curve.h"
 #include "core/Diagnostics.h"
@@ -25,6 +26,10 @@ public:
     };
     using Done = std::function<void(const ChangeResult &result)>;
 
+    /// The profile, or nothing and the reason why it couldn't be read.
+    using ProfileRead
+        = std::function<void(const std::optional<StoredProfile> &profile, const QString &error)>;
+
     explicit DriverState(DriverClient *client, QObject *parent = nullptr);
 
     void start();
@@ -33,12 +38,21 @@ public:
     const DriverCaps &caps() const { return m_caps; }
     const std::optional<DriverStatus> &status() const { return m_status; }
     const HealthReport &health() const { return m_health; }
-    bool isConnected() const { return m_health.health == Health::Healthy; }
+
+    /// The daemon answers, so status() is live. It may still be too old to use.
+    bool isConnected() const
+    {
+        return m_health.health == Health::Healthy || m_health.health == Health::DriverOutdated;
+    }
+    bool isOutdated() const { return m_health.health == Health::DriverOutdated; }
 
     void setMode(Mode mode, Done done);
 
     /// All or nothing: on failure the previous mode or profile stays active.
     void setProfile(const QString &id, const FanCurves &curves, Done done);
+
+    /// Reads the daemon's own copy of the last custom profile.
+    void readProfile(ProfileRead done);
 
 public slots:
     void setUnitState(coreliquid::UnitState state);
@@ -47,17 +61,16 @@ signals:
     void statusChanged();
     void capsChanged();
     void healthChanged();
-    /// The daemon just became reachable. status() and caps() are current.
-    void reconnected();
     void pollFailed();
 
 private:
     void poll();
+    void finishPoll(std::chrono::milliseconds nextDelay);
+    void handleCaps(const DriverReply &reply);
     void handleStatus(const DriverReply &reply);
     void handleFailure(const DriverReply &reply);
     void setHealth(Health health);
-    void schedule(std::chrono::milliseconds delay);
-    void sendChange(const QString &command, Done done);
+    void sendChange(const QString &command, const DriverStatus &outcome, Done done);
     QString describeError(const DriverReply &reply) const;
 
     DriverClient *m_client;
@@ -68,7 +81,8 @@ private:
     TransportError m_lastError = TransportError::None;
     UnitState m_unit = UnitState::Unknown;
     bool m_failing = false;
-    bool m_pollInFlight = false;
+    bool m_pollInFlight = false; ///< Covers the CAPS request that may follow STATUS
+    bool m_pollAgain = false;
 };
 
 } // namespace coreliquid

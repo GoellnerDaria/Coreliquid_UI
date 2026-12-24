@@ -22,6 +22,7 @@ enum class Health {
     StaleSocket,
     NotResponding,
     ProtocolError,
+    DriverOutdated, ///< Reachable, but too old to switch profiles with
 };
 
 enum class UnitState { Unknown, Active, Inactive, Failed, NotInstalled };

@@ -10,6 +10,7 @@
 #include <QFile>
 #include <QLocalServer>
 #include <QLocalSocket>
+#include <QRegularExpression>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -56,7 +57,12 @@ public:
                 return custom;
         }
         if (command == QLatin1String("STATUS"))
-            return QStringLiteral("OK mode=%1 temp=50").arg(mode);
+            return QStringLiteral("OK mode=%1 temp=50").arg(mode)
+                + (mode == 3 ? QStringLiteral(" profile=") + profileId : QString());
+        if (command == QLatin1String("GETPROFILE"))
+            return QStringLiteral("OK id=%1 radiator=%2 waterblock=%3 pump=%4")
+                .arg(profileId, serializeCurve(curves.radiator), serializeCurve(curves.waterblock),
+                    serializeCurve(curves.pump));
         if (command == QLatin1String("CAPS"))
             return caps;
         if (command.startsWith(QLatin1String("MODE "))) {
@@ -64,18 +70,34 @@ public:
             return QStringLiteral("OK");
         }
         if (command.startsWith(QLatin1String("PROFILE "))) {
-            const_cast<FakeDaemon *>(this)->mode = 3;
+            const QStringList parts = command.split(QLatin1Char(' '));
+            const_cast<FakeDaemon *>(this)->runProfile(
+                parts[1], { *parseCurve(parts[2]), *parseCurve(parts[3]), *parseCurve(parts[4]) });
             return QStringLiteral("OK");
         }
         return QStringLiteral("ERR unknown command");
     }
 
-    void stop() { m_server.close(); }
+    /// Also what coreliquidctl does behind the UI's back
+    void runProfile(const QString &id, const FanCurves &profileCurves)
+    {
+        mode = 3;
+        profileId = id;
+        curves = profileCurves;
+    }
+
+    /// The requests that change something
+    QStringList writes() const
+    {
+        return commands.filter(QRegularExpression(QStringLiteral("^(MODE|PROFILE) ")));
+    }
 
     QStringList commands;
     QString caps = QStringLiteral("ERR unknown command");
     std::function<QString(const QString &)> handler;
     int mode = 5;
+    QString profileId;
+    FanCurves curves;
     int active = 0;
     int maxActive = 0;
     bool silent = false;
@@ -85,6 +107,27 @@ private:
 };
 
 const auto kCapsCurves = QStringLiteral("OK version=4 modes=0,1,2,4,5 persist=1 curves=1 rpm=0");
+
+/// The core of the app, as main() wires it up
+struct App {
+    App(const QString &socket, const QString &settings, std::chrono::milliseconds timeout = 2s)
+        : client(socket, timeout)
+        , store(settings)
+    {
+    }
+
+    DriverClient client;
+    DriverState state { &client };
+    ProfileStore store;
+    ProfileController controller { &state, &store };
+};
+
+FanCurves louderCurves()
+{
+    FanCurves curves = defaultFanCurves();
+    curves.radiator[0].duty = 44;
+    return curves;
+}
 
 } // namespace
 
@@ -188,24 +231,21 @@ private slots:
         daemon.caps = kCapsCurves;
         DriverClient client(sock());
         DriverState state(&client);
-        QSignalSpy reconnected(&state, &DriverState::reconnected);
         state.start();
-        QTRY_COMPARE_WITH_TIMEOUT(reconnected.size(), 1, 3000);
-        QVERIFY(state.isConnected());
+        QTRY_VERIFY_WITH_TIMEOUT(state.isConnected(), 3000);
         QVERIFY(state.caps().curves);
         QCOMPARE(state.status()->temperature, 50);
     }
 
-    void stateFromOldDaemonIsVersionOne()
+    void stateFromOldDaemonIsOutdated()
     {
         FakeDaemon daemon(sock());
         DriverClient client(sock());
         DriverState state(&client);
-        QSignalSpy reconnected(&state, &DriverState::reconnected);
         state.start();
-        QTRY_COMPARE_WITH_TIMEOUT(reconnected.size(), 1, 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(state.isConnected(), 3000);
         QCOMPARE(state.caps().version, 1);
-        QVERIFY(!state.caps().persist);
+        QCOMPARE(state.health().health, Health::DriverOutdated);
     }
 
     void stateReportsMissingDaemon()
@@ -232,70 +272,314 @@ private slots:
         QCOMPARE(changed.first().at(0).value<UnitState>(), UnitState::Active);
     }
 
-    void firstConnectAdoptsDaemonMode()
+    void reportedModeIsShownAndNeverOverridden()
     {
         FakeDaemon daemon(sock());
+        daemon.caps = kCapsCurves;
         daemon.mode = 2;
-        DriverClient client(sock());
-        DriverState state(&client);
-        ProfileStore store(ini());
-        ProfileController controller(&state, &store);
-        QSignalSpy reconnected(&state, &DriverState::reconnected);
-        state.start();
-        QTRY_COMPARE_WITH_TIMEOUT(reconnected.size(), 1, 3000);
-        QCOMPARE(store.activeId(), builtinProfileId(Mode::Game));
-        QVERIFY(!controller.changedExternally());
-        QVERIFY(!daemon.commands.contains(QStringLiteral("MODE 2")));
-    }
+        App app(sock(), ini());
+        QVERIFY(app.controller.activeId().isEmpty()); // nobody has said yet
+        app.state.start();
+        QTRY_COMPARE_WITH_TIMEOUT(app.controller.activeId(), builtinProfileId(Mode::Game), 3000);
+        QCOMPARE(app.controller.activeName(), QStringLiteral("Game"));
 
-    void oldDaemonGetsSavedProfileBack()
-    {
-        FakeDaemon daemon(sock());
-        daemon.mode = 5;
-        DriverClient client(sock());
-        DriverState state(&client);
-        ProfileStore store(ini());
-        store.setActiveId(builtinProfileId(Mode::Silent));
-        ProfileController controller(&state, &store);
-        state.start();
-        QTRY_VERIFY_WITH_TIMEOUT(daemon.commands.contains(QStringLiteral("MODE 0")), 3000);
-    }
-
-    void persistingDaemonIsNotOverridden()
-    {
-        FakeDaemon daemon(sock());
-        daemon.caps = QStringLiteral("OK version=4 modes=0,1,2,4,5 persist=1 curves=0 rpm=0");
-        daemon.mode = 5;
-        DriverClient client(sock());
-        DriverState state(&client);
-        ProfileStore store(ini());
-        store.setActiveId(builtinProfileId(Mode::Silent));
-        ProfileController controller(&state, &store);
-        QSignalSpy reconnected(&state, &DriverState::reconnected);
-        state.start();
-        QTRY_COMPARE_WITH_TIMEOUT(reconnected.size(), 1, 3000);
-        QCOMPARE(store.activeId(), builtinProfileId(Mode::Smart));
-        QVERIFY(!daemon.commands.contains(QStringLiteral("MODE 0")));
-    }
-
-    void outsideChangeIsShownNotFought()
-    {
-        FakeDaemon daemon(sock());
-        daemon.caps = QStringLiteral("OK version=4 modes=0,1,2,4,5 persist=1 curves=0 rpm=0");
-        DriverClient client(sock());
-        DriverState state(&client);
-        ProfileStore store(ini());
-        ProfileController controller(&state, &store);
-        QSignalSpy reconnected(&state, &DriverState::reconnected);
-        state.start();
-        QTRY_COMPARE_WITH_TIMEOUT(reconnected.size(), 1, 3000);
-
-        daemon.commands.clear();
         daemon.mode = 1; // as if coreliquidctl had switched it
-        state.pollNow();
-        QTRY_VERIFY_WITH_TIMEOUT(controller.changedExternally(), 3000);
-        QCOMPARE(store.activeId(), builtinProfileId(Mode::Balance));
-        QVERIFY(!daemon.commands.join(QLatin1Char(' ')).contains(QLatin1String("MODE")));
+        app.state.pollNow();
+        QTRY_COMPARE_WITH_TIMEOUT(app.controller.activeId(), builtinProfileId(Mode::Balance), 3000);
+        QCOMPARE(daemon.writes(), QStringList());
+    }
+
+    void returningDaemonIsNotSentTheLastChoice()
+    {
+        App app(sock(), ini());
+        {
+            FakeDaemon daemon(sock());
+            daemon.caps = kCapsCurves;
+            app.state.start();
+            QTRY_VERIFY_WITH_TIMEOUT(app.state.isConnected(), 3000);
+            app.controller.apply(builtinProfileId(Mode::Silent));
+            QTRY_COMPARE_WITH_TIMEOUT(
+                app.controller.activeId(), builtinProfileId(Mode::Silent), 3000);
+        }
+        app.state.pollNow();
+        QTRY_VERIFY_WITH_TIMEOUT(!app.state.isConnected(), 3000);
+        QVERIFY(app.controller.activeId().isEmpty());
+
+        FakeDaemon restarted(sock());
+        restarted.caps = kCapsCurves;
+        app.state.pollNow();
+        QTRY_COMPARE_WITH_TIMEOUT(app.controller.activeId(), builtinProfileId(Mode::Smart), 3000);
+        QCOMPARE(restarted.writes(), QStringList());
+    }
+
+    void customProfilesAreToldApartByTheirId()
+    {
+        FakeDaemon daemon(sock());
+        daemon.caps = kCapsCurves;
+        App app(sock(), ini());
+        const QString night = app.store.create(QStringLiteral("Night"), defaultFanCurves());
+        const QString day = app.store.create(QStringLiteral("Day"), defaultFanCurves());
+        daemon.runProfile(day, defaultFanCurves());
+        app.state.start();
+        QTRY_COMPARE_WITH_TIMEOUT(app.controller.activeId(), day, 3000);
+        QCOMPARE(app.controller.activeName(), QStringLiteral("Day"));
+
+        daemon.runProfile(night, defaultFanCurves());
+        app.state.pollNow();
+        QTRY_COMPARE_WITH_TIMEOUT(app.controller.activeId(), night, 3000);
+        QCOMPARE(app.controller.activeName(), QStringLiteral("Night"));
+        QVERIFY(!app.controller.isActiveUnknown());
+        QCOMPARE(daemon.writes(), QStringList());
+    }
+
+    void outdatedDriverCannotSwitch_data()
+    {
+        QTest::addColumn<QString>("caps");
+        QTest::newRow("version 3")
+            << QStringLiteral("OK version=3 modes=0,1,2,3,4,5 persist=1 curves=1 rpm=1");
+        QTest::newRow("no CAPS") << QStringLiteral("ERR unknown command");
+        QTest::newRow("garbled") << QStringLiteral("OK vers");
+    }
+
+    void outdatedDriverCannotSwitch()
+    {
+        QFETCH(QString, caps);
+        FakeDaemon daemon(sock());
+        daemon.caps = caps;
+        App app(sock(), ini());
+        const QString night = app.store.create(QStringLiteral("Night"), defaultFanCurves());
+        QSignalSpy failed(&app.controller, &ProfileController::applyFailed);
+        app.state.start();
+        QTRY_COMPARE_WITH_TIMEOUT(app.state.health().health, Health::DriverOutdated, 3000);
+
+        // It can still be watched
+        QVERIFY(app.state.isConnected());
+        QCOMPARE(app.controller.activeName(), QStringLiteral("Smart"));
+
+        const QVector<Profile> profiles = app.store.profiles();
+        for (const Profile &profile : profiles)
+            QVERIFY(app.controller.cannotApplyReason(profile).contains(QLatin1String("update")));
+        app.controller.apply(builtinProfileId(Mode::Silent));
+        app.controller.apply(night);
+        QCOMPARE(failed.size(), 2);
+        QCOMPARE(daemon.writes(), QStringList());
+    }
+
+    void customModeOfAnOutdatedDriverCannotBeAdded()
+    {
+        FakeDaemon daemon(sock());
+        daemon.caps = QStringLiteral("OK version=3 modes=0,1,2,3,4,5 persist=1 curves=1 rpm=1");
+        daemon.handler = [](const QString &command) {
+            return command == QLatin1String("STATUS") ? QStringLiteral("OK mode=3 temp=50")
+                                                      : QString();
+        };
+        App app(sock(), ini());
+        app.state.start();
+        QTRY_VERIFY_WITH_TIMEOUT(app.controller.isActiveUnknown(), 3000);
+        QVERIFY(!app.controller.canAddActive());
+        QVERIFY(!daemon.commands.contains(QStringLiteral("GETPROFILE")));
+    }
+
+    void updatedDriverIsRecognisedEvenIfItsRestartWasMissed()
+    {
+        FakeDaemon daemon(sock());
+        App app(sock(), ini());
+        app.state.start();
+        QTRY_COMPARE_WITH_TIMEOUT(app.state.health().health, Health::DriverOutdated, 3000);
+
+        daemon.caps = kCapsCurves; // restarted between two polls
+        app.state.pollNow();
+        QTRY_COMPARE_WITH_TIMEOUT(app.state.health().health, Health::Healthy, 3000);
+        QVERIFY(app.controller.cannotApplyReason(*app.store.profile(builtinProfileId(Mode::Silent)))
+                .isEmpty());
+    }
+
+    void failingToAskForCapsIsNotAnOldDriver()
+    {
+        // Answers STATUS, then hangs or goes away when asked for CAPS
+        FakeDaemon daemon(sock());
+        daemon.handler = [&daemon](const QString &command) {
+            daemon.silent = command == QLatin1String("STATUS");
+            return QString();
+        };
+        App app(sock(), ini(), 150ms);
+        QSignalSpy failed(&app.state, &DriverState::pollFailed);
+        app.state.start();
+        QTRY_COMPARE_WITH_TIMEOUT(failed.size(), 1, 3000);
+        QCOMPARE(app.state.health().health, Health::NotResponding);
+        QVERIFY(!app.state.isConnected());
+    }
+
+    void unknownProfileCanBeAdded()
+    {
+        const QString id = QStringLiteral("from-ctl");
+        FakeDaemon daemon(sock());
+        daemon.caps = kCapsCurves;
+        daemon.runProfile(id, louderCurves());
+        App app(sock(), ini());
+        app.state.start();
+        QTRY_VERIFY_WITH_TIMEOUT(app.controller.canAddActive(), 3000);
+        QCOMPARE(app.controller.activeName(), QStringLiteral("Unknown custom profile"));
+
+        QSignalSpy added(&app.controller, &ProfileController::activeAdded);
+        app.controller.addActive();
+        app.controller.addActive(); // a double click
+        QTRY_COMPARE_WITH_TIMEOUT(added.size(), 1, 3000);
+        QCOMPARE(added.first().at(0).toString(), id);
+        QCOMPARE(*app.store.profile(id)->curves, louderCurves());
+        QVERIFY(!app.controller.isActiveUnknown());
+        QCOMPARE(app.controller.activeId(), id);
+        QCOMPARE(app.controller.activeName(), app.store.profile(id)->name);
+        QVERIFY(!app.controller.curvesDiffer());
+
+        // A second one gets a name of its own
+        daemon.runProfile(QStringLiteral("other"), defaultFanCurves());
+        app.state.pollNow();
+        QTRY_VERIFY_WITH_TIMEOUT(app.controller.canAddActive(), 3000);
+        app.controller.addActive();
+        QTRY_COMPARE_WITH_TIMEOUT(added.size(), 2, 3000);
+        QVERIFY(app.store.profile(QStringLiteral("other"))->name != app.store.profile(id)->name);
+        QCOMPARE(daemon.writes(), QStringList());
+    }
+
+    void addingFailsWithAReason_data()
+    {
+        QTest::addColumn<QString>("status");
+        QTest::addColumn<QString>("stored");
+        QTest::addColumn<QString>("reason");
+        const QString good = QStringLiteral(" radiator=30:25,40:35,50:45,60:60,70:75,75:85,80:100"
+                                            " waterblock=30:30,40:40,50:50,60:60,70:75,75:85,80:100"
+                                            " pump=30:60,40:70,50:75,60:85,70:100,75:100,80:100");
+        const QString status = QStringLiteral("OK mode=3 temp=50 profile=a");
+        QTest::newRow("changed meanwhile")
+            << status << QStringLiteral("OK id=b") + good << QStringLiteral("changed");
+        QTest::newRow("refused") << status << QStringLiteral("ERR no profile configured")
+                                 << QStringLiteral("no profile configured");
+        QTest::newRow("garbled") << status << QStringLiteral("OK id=a radiator=30:25")
+                                 << QStringLiteral("unexpected");
+        QTest::newRow("unsafe curves")
+            << status
+            << (QStringLiteral("OK id=a") + good)
+                   .replace(QLatin1String("30:60"), QLatin1String("30:10"))
+            << QStringLiteral("Pump");
+        QTest::newRow("unusable ID")
+            << QStringLiteral("OK mode=3 temp=50 profile=builtin:5")
+            << QStringLiteral("OK id=builtin:5") + good << QStringLiteral("ID");
+    }
+
+    void addingFailsWithAReason()
+    {
+        QFETCH(QString, status);
+        QFETCH(QString, stored);
+        QFETCH(QString, reason);
+        FakeDaemon daemon(sock());
+        daemon.caps = kCapsCurves;
+        daemon.handler = [&](const QString &command) {
+            return command == QLatin1String("STATUS")    ? status
+                : command == QLatin1String("GETPROFILE") ? stored
+                                                         : QString();
+        };
+        App app(sock(), ini());
+        app.state.start();
+        QTRY_VERIFY_WITH_TIMEOUT(app.controller.canAddActive(), 3000);
+
+        QSignalSpy failed(&app.controller, &ProfileController::addFailed);
+        app.controller.addActive();
+        QTRY_COMPARE_WITH_TIMEOUT(failed.size(), 1, 3000);
+        QVERIFY2(failed.first().at(0).toString().contains(reason),
+            qPrintable(failed.first().at(0).toString()));
+        QCOMPARE(app.store.profiles().size(), 5);
+        QVERIFY(app.controller.canAddActive()); // to try again
+    }
+
+    void differingCurvesAreReportedAndApplyIsLeftToTheUser()
+    {
+        FakeDaemon daemon(sock());
+        daemon.caps = kCapsCurves;
+        App app(sock(), ini());
+        const QString id = app.store.create(QStringLiteral("Night"), defaultFanCurves());
+        daemon.runProfile(id, louderCurves());
+        app.state.start();
+        QTRY_VERIFY_WITH_TIMEOUT(app.controller.curvesDiffer(), 3000);
+        QCOMPARE(daemon.writes(), QStringList());
+
+        app.controller.apply(id);
+        QTRY_VERIFY_WITH_TIMEOUT(!app.controller.curvesDiffer(), 3000);
+        QCOMPARE(daemon.curves, defaultFanCurves());
+        QCOMPARE(daemon.writes().size(), 1);
+    }
+
+    void differenceFollowsTheSavedCopyAndTheActiveProfile()
+    {
+        FakeDaemon daemon(sock());
+        daemon.caps = kCapsCurves;
+        App app(sock(), ini());
+        const QString night = app.store.create(QStringLiteral("Night"), defaultFanCurves());
+        const QString day = app.store.create(QStringLiteral("Day"), defaultFanCurves());
+        app.state.start();
+        QTRY_VERIFY_WITH_TIMEOUT(app.state.isConnected(), 3000);
+        app.controller.apply(night);
+        QTRY_COMPARE_WITH_TIMEOUT(app.controller.activeId(), night, 3000);
+        QVERIFY(!app.controller.curvesDiffer());
+
+        QSignalSpy changed(&app.controller, &ProfileController::stateChanged);
+        app.store.updateCurves(night, louderCurves());
+        QVERIFY(app.controller.curvesDiffer());
+        QCOMPARE(changed.size(), 1);
+        app.store.updateCurves(night, defaultFanCurves());
+        QVERIFY(!app.controller.curvesDiffer());
+        QCOMPARE(changed.size(), 2);
+
+        // The same ID with other curves: STATUS looks the same as before
+        daemon.runProfile(night, louderCurves());
+        app.state.pollNow();
+        QTRY_VERIFY_WITH_TIMEOUT(app.controller.curvesDiffer(), 3000);
+
+        daemon.runProfile(day, defaultFanCurves());
+        app.state.pollNow();
+        QTRY_COMPARE_WITH_TIMEOUT(app.controller.activeId(), day, 3000);
+        QVERIFY(!app.controller.curvesDiffer());
+
+        daemon.runProfile(night, louderCurves());
+        app.state.pollNow();
+        QTRY_VERIFY_WITH_TIMEOUT(app.controller.curvesDiffer(), 3000);
+        daemon.mode = 5;
+        app.state.pollNow();
+        QTRY_VERIFY_WITH_TIMEOUT(!app.controller.curvesDiffer(), 3000);
+    }
+
+    void unreadableRunningCurvesAreNotCalledDifferent()
+    {
+        FakeDaemon daemon(sock());
+        daemon.caps = kCapsCurves;
+        App app(sock(), ini());
+        daemon.runProfile(
+            app.store.create(QStringLiteral("Night"), defaultFanCurves()), louderCurves());
+        daemon.handler = [](const QString &command) {
+            return command == QLatin1String("GETPROFILE") ? QStringLiteral("ERR nope") : QString();
+        };
+        app.state.start();
+        QTRY_VERIFY_WITH_TIMEOUT(daemon.commands.contains(QStringLiteral("GETPROFILE")), 3000);
+        QTest::qWait(50);
+        QVERIFY(app.state.isConnected());
+        QVERIFY(!app.controller.curvesDiffer());
+    }
+
+    void quietPollsDoNotAnnounceChanges()
+    {
+        // The tray rebuilds its menu on these, which would close it under the pointer
+        FakeDaemon daemon(sock());
+        App app(sock(), ini());
+        app.state.start();
+        QTRY_VERIFY_WITH_TIMEOUT(app.state.isConnected(), 3000);
+
+        QSignalSpy state(&app.controller, &ProfileController::stateChanged);
+        QSignalSpy caps(&app.state, &DriverState::capsChanged);
+        QSignalSpy health(&app.state, &DriverState::healthChanged);
+        QSignalSpy status(&app.state, &DriverState::statusChanged);
+        app.state.pollNow();
+        QTRY_VERIFY_WITH_TIMEOUT(status.size() > 0, 3000);
+        QCOMPARE(state.size() + caps.size() + health.size(), 0);
     }
 
     void applyingCustomProfileIsOneRequest()
@@ -306,22 +590,16 @@ private slots:
         DriverState state(&client);
         ProfileStore store(ini());
         ProfileController controller(&state, &store);
-        QSignalSpy reconnected(&state, &DriverState::reconnected);
         QSignalSpy notSaved(&controller, &ProfileController::notSavedByDriver);
         state.start();
-        QTRY_COMPARE_WITH_TIMEOUT(reconnected.size(), 1, 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(state.isConnected(), 3000);
 
         const QString id = store.create(QStringLiteral("Night"), defaultFanCurves());
         daemon.commands.clear();
         controller.apply(id);
-        QTRY_VERIFY_WITH_TIMEOUT(store.activeId() == id, 3000);
+        QTRY_COMPARE_WITH_TIMEOUT(controller.activeId(), id, 3000);
 
-        QStringList writes;
-        for (const QString &command : std::as_const(daemon.commands)) {
-            if (command != QLatin1String("STATUS"))
-                writes << command;
-        }
-        QCOMPARE(writes,
+        QCOMPARE(daemon.writes(),
             QStringList { QStringLiteral("PROFILE ") + id
                 + QStringLiteral(" 30:25,40:35,50:45,60:60,70:75,75:85,80:100"
                                  " 30:30,40:40,50:50,60:60,70:75,75:85,80:100"
@@ -342,16 +620,15 @@ private slots:
         DriverState state(&client);
         ProfileStore store(ini());
         ProfileController controller(&state, &store);
-        QSignalSpy reconnected(&state, &DriverState::reconnected);
         QSignalSpy failed(&controller, &ProfileController::applyFailed);
         state.start();
-        QTRY_COMPARE_WITH_TIMEOUT(reconnected.size(), 1, 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(state.isConnected(), 3000);
 
-        const QString before = store.activeId();
+        const QString before = controller.activeId();
         controller.apply(store.create(QStringLiteral("Night"), defaultFanCurves()));
         QTRY_COMPARE_WITH_TIMEOUT(failed.size(), 1, 3000);
         QCOMPARE(failed.first().at(1).toString(), QStringLiteral("cooler not connected"));
-        QCOMPARE(store.activeId(), before);
+        QCOMPARE(controller.activeId(), before);
         QVERIFY(!controller.isApplying());
     }
 
@@ -361,7 +638,7 @@ private slots:
         daemon.caps = kCapsCurves;
         daemon.handler = [&daemon](const QString &command) {
             if (command.startsWith(QLatin1String("PROFILE")))
-                daemon.mode = 3;
+                daemon.runProfile(command.section(QLatin1Char(' '), 1, 1), defaultFanCurves());
             else if (command == QLatin1String("MODE 0"))
                 daemon.mode = 0;
             else
@@ -372,35 +649,34 @@ private slots:
         DriverState state(&client);
         ProfileStore store(ini());
         ProfileController controller(&state, &store);
-        QSignalSpy reconnected(&state, &DriverState::reconnected);
         QSignalSpy failed(&controller, &ProfileController::applyFailed);
         QSignalSpy notSaved(&controller, &ProfileController::notSavedByDriver);
         state.start();
-        QTRY_COMPARE_WITH_TIMEOUT(reconnected.size(), 1, 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(state.isConnected(), 3000);
 
         const QString id = store.create(QStringLiteral("Night"), defaultFanCurves());
         controller.apply(id);
         QTRY_COMPARE_WITH_TIMEOUT(notSaved.size(), 1, 3000);
         QCOMPARE(notSaved.first().at(0).toString(), QStringLiteral("Night"));
-        QCOMPARE(store.activeId(), id);
+        QCOMPARE(controller.activeId(), id);
 
         controller.apply(builtinProfileId(Mode::Silent));
         QTRY_COMPARE_WITH_TIMEOUT(notSaved.size(), 2, 3000);
-        QCOMPARE(store.activeId(), builtinProfileId(Mode::Silent));
+        QCOMPARE(controller.activeId(), builtinProfileId(Mode::Silent));
         QCOMPARE(failed.size(), 0);
     }
 
     void customProfileIsRefusedWithoutDriverSupport()
     {
         FakeDaemon daemon(sock());
+        daemon.caps = QStringLiteral("OK version=4 modes=0,1,2,4,5 persist=1 curves=0 rpm=0");
         DriverClient client(sock());
         DriverState state(&client);
         ProfileStore store(ini());
         ProfileController controller(&state, &store);
-        QSignalSpy reconnected(&state, &DriverState::reconnected);
         QSignalSpy failed(&controller, &ProfileController::applyFailed);
         state.start();
-        QTRY_COMPARE_WITH_TIMEOUT(reconnected.size(), 1, 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(state.isConnected(), 3000);
 
         controller.apply(store.create(QStringLiteral("Night"), defaultFanCurves()));
         QCOMPARE(failed.size(), 1);

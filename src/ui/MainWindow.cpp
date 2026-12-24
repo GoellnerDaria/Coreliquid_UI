@@ -79,6 +79,10 @@ MainWindow::MainWindow(DriverState *driver, ServiceControl *service, ProfileStor
                       "apply it again.")
                 .arg(name));
     });
+    connect(controller, &ProfileController::activeAdded, this, &MainWindow::select);
+    connect(controller, &ProfileController::addFailed, this, [this](const QString &reason) {
+        showNotice(tr("Could not add the active profile: %1").arg(reason));
+    });
     // The tray can apply a profile too, and what is shown is about the last attempt
     connect(controller, &ProfileController::stateChanged, this, [this] {
         if (m_controller->isApplying())
@@ -119,6 +123,21 @@ void MainWindow::buildUi()
     m_notice->setStyleSheet(QStringLiteral("color: rgb(220, 60, 60);"));
     m_notice->hide();
 
+    m_activeNote = new QLabel(this);
+    m_activeNote->setWordWrap(true);
+    m_addActive = new QPushButton(tr("Add to my profiles"), this);
+    connect(m_addActive, &QPushButton::clicked, this, [this] {
+        showNotice({ });
+        m_controller->addActive();
+    });
+    m_applySaved = new QPushButton(tr("Apply saved version"), this);
+    connect(m_applySaved, &QPushButton::clicked, this,
+        [this] { m_controller->apply(m_controller->activeId()); });
+    auto *activeRow = new QHBoxLayout;
+    activeRow->addWidget(m_activeNote, 1);
+    activeRow->addWidget(m_addActive);
+    activeRow->addWidget(m_applySaved);
+
     auto *readings = new QVBoxLayout;
     readings->addWidget(m_active);
     readings->addWidget(m_speeds);
@@ -131,6 +150,7 @@ void MainWindow::buildUi()
     m_list->setMaximumWidth(220);
     connect(m_list, &QListWidget::currentRowChanged, this, [this] {
         if (!m_refreshingList) {
+            m_selectActive = false;
             showNotice({ });
             refreshSelection();
         }
@@ -214,6 +234,7 @@ void MainWindow::buildUi()
     auto *root = new QVBoxLayout(central);
     root->addWidget(m_banner);
     root->addLayout(header);
+    root->addLayout(activeRow);
     root->addWidget(m_notice);
     root->addLayout(body, 1);
     root->addLayout(settings);
@@ -257,23 +278,7 @@ void MainWindow::refreshReadings()
     m_temperature->setText(
         connected && status->temperature ? tr("%1 °C").arg(*status->temperature) : tr("— °C"));
 
-    QString active;
-    if (!connected) {
-        active = m_driver->health().title;
-    }
-    else if (m_controller->isApplying()) {
-        const std::optional<Profile> applying = m_store->profile(m_controller->applyingId());
-        active = tr("Applying %1…").arg(applying ? applying->name : QString());
-    }
-    else if (const std::optional<Profile> profile = m_store->profile(m_store->activeId())) {
-        active = m_controller->changedExternally()
-            ? tr("Active: %1 (changed outside this app)").arg(profile->name)
-            : tr("Active: %1").arg(profile->name);
-    }
-    else {
-        active = tr("Active: %1").arg(modeName(status->mode));
-    }
-    m_active->setText(active);
+    refreshActive();
 
     const bool hasSpeeds = connected && status->speeds.has_value();
     m_speeds->setVisible(hasSpeeds);
@@ -295,13 +300,39 @@ void MainWindow::refreshReadings()
     }
 }
 
+void MainWindow::refreshActive()
+{
+    if (!m_driver->isConnected()) {
+        m_active->setText(m_driver->health().title);
+    }
+    else if (m_controller->isApplying()) {
+        const std::optional<Profile> applying = m_store->profile(m_controller->applyingId());
+        m_active->setText(tr("Applying %1…").arg(applying ? applying->name : QString()));
+    }
+    else {
+        m_active->setText(tr("Active: %1").arg(m_controller->activeName()));
+    }
+
+    const bool unknown = m_controller->isActiveUnknown() && !m_driver->isOutdated();
+    const bool differ = m_controller->curvesDiffer();
+    m_activeNote->setText(unknown ? tr("The active profile is not one of yours.")
+                                  : tr("The curves running now differ from the ones saved in “%1”.")
+                                        .arg(m_controller->activeName()));
+    m_activeNote->setVisible(unknown || differ);
+    m_addActive->setVisible(unknown);
+    m_addActive->setEnabled(m_controller->canAddActive());
+    m_applySaved->setVisible(differ);
+    m_applySaved->setEnabled(!m_controller->isApplying());
+}
+
 void MainWindow::refreshList()
 {
     m_refreshingList = true;
-    const QString previous = selectedId();
+    const QString active = m_controller->activeId();
+    const QString selected = m_selectActive && !active.isEmpty() ? active : selectedId();
+    m_selectActive = m_selectActive && active.isEmpty();
     m_list->clear();
 
-    const QString active = m_store->activeId();
     int row = 0;
     const QVector<Profile> profiles = m_store->profiles();
     for (int i = 0; i < profiles.size(); ++i) {
@@ -313,7 +344,7 @@ void MainWindow::refreshList()
             font.setBold(true);
             item->setFont(font);
         }
-        if (profile.id == previous || (previous.isEmpty() && profile.id == active))
+        if (profile.id == selected)
             row = i;
     }
     m_list->setCurrentRow(row);
@@ -324,6 +355,14 @@ QString MainWindow::selectedId() const
 {
     const QListWidgetItem *item = m_list->currentItem();
     return item ? item->data(Qt::UserRole).toString() : QString();
+}
+
+void MainWindow::select(const QString &id)
+{
+    for (int row = 0; row < m_list->count(); ++row) {
+        if (m_list->item(row)->data(Qt::UserRole).toString() == id)
+            m_list->setCurrentRow(row);
+    }
 }
 
 void MainWindow::refreshSelection()
@@ -338,8 +377,8 @@ void MainWindow::refreshSelection()
     m_delete->setEnabled(custom);
 
     m_editor->setVisible(custom && curvesSupported);
-    // Until connected, what the driver supports isn't known
-    m_curveNote->setVisible(m_driver->isConnected() && !curvesSupported);
+    // Until connected, what the driver supports isn't known. The banner covers an old one.
+    m_curveNote->setVisible(m_driver->isConnected() && !m_driver->isOutdated() && !curvesSupported);
     m_curveNote->setText(tr("Custom fan curves are not available yet: the installed driver "
                             "does not support them. The built-in modes still work."));
 
@@ -392,12 +431,7 @@ void MainWindow::createProfile()
     const QString name = QInputDialog::getText(this, tr("New profile"), tr("Name:"));
     if (name.trimmed().isEmpty())
         return;
-    const QString id = m_store->create(name, defaultFanCurves());
-    const QVector<Profile> profiles = m_store->profiles();
-    for (int i = 0; i < profiles.size(); ++i) {
-        if (profiles[i].id == id)
-            m_list->setCurrentRow(i);
-    }
+    select(m_store->create(name, defaultFanCurves()));
 }
 
 void MainWindow::duplicateProfile()
@@ -409,12 +443,7 @@ void MainWindow::duplicateProfile()
         QLineEdit::Normal, tr("%1 copy").arg(profile->name));
     if (name.trimmed().isEmpty())
         return;
-    const QString id = m_store->duplicate(profile->id, name);
-    const QVector<Profile> profiles = m_store->profiles();
-    for (int i = 0; i < profiles.size(); ++i) {
-        if (profiles[i].id == id)
-            m_list->setCurrentRow(i);
-    }
+    select(m_store->duplicate(profile->id, name));
 }
 
 void MainWindow::renameProfile()

@@ -22,6 +22,8 @@ public:
     TrayController(DriverState *driver, ProfileStore *store, ProfileController *controller,
         QObject *parent = nullptr);
 
+    const QMenu *menu() const { return &m_menu; }
+
 signals:
     void showWindowRequested();
 

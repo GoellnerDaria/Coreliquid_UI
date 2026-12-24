@@ -17,6 +17,12 @@ std::optional<int> intField(const QString &answer, const QString &key)
     return match.captured(1).toInt();
 }
 
+QString textField(const QString &answer, const QString &key)
+{
+    const QRegularExpression field(QStringLiteral("(?:^|\\s)%1=(\\S+)").arg(key));
+    return field.match(answer).captured(1);
+}
+
 bool isKnownMode(int value)
 {
     return value >= static_cast<int>(Mode::Silent) && value <= static_cast<int>(Mode::Smart);
@@ -44,7 +50,33 @@ std::optional<DriverStatus> parseStatus(const QString &answer)
     const std::optional<int> waterblock = intField(answer, QStringLiteral("wbfan"));
     if (pump && fan1 && fan2 && fan3 && waterblock)
         status.speeds = FanSpeeds{*pump, *fan1, *fan2, *fan3, *waterblock};
+
+    if (status.mode == Mode::Customize) {
+        const QString id = textField(answer, QStringLiteral("profile"));
+        if (isValidProfileId(id))
+            status.profileId = id;
+    }
     return status;
+}
+
+std::optional<StoredProfile> parseStoredProfile(const QString &answer)
+{
+    if (!answer.startsWith(QLatin1String("OK")))
+        return std::nullopt;
+    const QString id = textField(answer, QStringLiteral("id"));
+    const std::optional<Curve> radiator = parseCurve(textField(answer, QStringLiteral("radiator")));
+    const std::optional<Curve> waterblock =
+        parseCurve(textField(answer, QStringLiteral("waterblock")));
+    const std::optional<Curve> pump = parseCurve(textField(answer, QStringLiteral("pump")));
+    if (!isValidProfileId(id) || !radiator || !waterblock || !pump)
+        return std::nullopt;
+    return StoredProfile{id, {*radiator, *waterblock, *pump}};
+}
+
+bool isValidProfileId(const QString &id)
+{
+    static const QRegularExpression valid(QStringLiteral("\\A[A-Za-z0-9_-]{1,36}\\z"));
+    return valid.match(id).hasMatch();
 }
 
 DriverCaps parseCaps(const QString &answer)
@@ -54,7 +86,6 @@ DriverCaps parseCaps(const QString &answer)
         return caps;
 
     caps.version = intField(answer, QStringLiteral("version")).value_or(caps.version);
-    caps.persist = intField(answer, QStringLiteral("persist")).value_or(0) != 0;
     caps.curves = intField(answer, QStringLiteral("curves")).value_or(0) != 0;
     caps.rpm = intField(answer, QStringLiteral("rpm")).value_or(0) != 0;
 
