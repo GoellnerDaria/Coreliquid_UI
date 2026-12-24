@@ -202,7 +202,8 @@ gains you nothing; **1–2 s is the right UI cadence**.
 Any write that the cooler doesn't take, the temperature every 2 seconds included, sets
 `aio=0`. The daemon also starts without a cooler, with `aio=0`. It keeps reading the
 temperature and answering, and tries to open the cooler again: on the next cycle at
-first, then every 10 seconds. `aio` is `1` again only after the cooler has taken the
+first, then every 10 seconds, or every 2 seconds in the first half minute after the
+computer slept. `aio` is `1` again only after the cooler has taken the
 active mode or profile, so one that is found but refuses writes stays at `0`.
 
 Until then `mode` and `profile` name what will run once the cooler is back. `MODE` and
@@ -223,6 +224,9 @@ Meanwhile it tries the sensor it knows every 2 seconds, and searches for a suppo
 every 30 seconds. The first good reading ends it: `sensor=1`, with the real temperature.
 `MODE` and `PROFILE` work as usual, and so does everything about the cooler: `aio` and
 `sensor` are independent, and both can be `0`.
+
+With a custom profile, the cooler then cools down from 100 °C by 1 °C every 2 seconds, so
+it can stay loud for up to two minutes after `sensor` is `1` again.
 
 ### `MODE <n>`
 
@@ -295,6 +299,10 @@ request fits the 255-byte limit. See [Answers to a change](#answers-to-a-change)
 - Each curve is exactly seven `temperature:duty` points joined by commas, in °C and
   percent, as numbers of one to three digits.
 - The radiator curve drives all three radiator fans.
+
+While a profile is active, the cooler is told a rise in temperature at once, but a fall
+by at most 1 °C every 2 seconds. The fans can therefore run faster than the curve gives
+for the `temp` in `STATUS`, which is always the real one.
 
 The daemon enforces for every client: temperatures strictly ascending within 0–100,
 pump at least 60 %, fans at least 20 %, nothing above 100 %, and a last point of
@@ -738,8 +746,10 @@ All in `src/my_msi_driver.c`:
 | `control_poll()` | serves clients during the 2 s gap between temperature reads |
 | `read_cpu_temperature()` | updates `current_temp`; decides when a failing sensor counts as failed |
 | `sensor_find()` | the search for a supported sensor, at startup and every 30 s while there is no reading |
-| `cooler_temperature()` | what the AIO is sent: the reading, or 100 °C without one |
-| `monitor_cpu_temperature()` | the daemon loop: serve clients, retry, read, push to the AIO |
+| `cooler_temperature()` | what the AIO is sent: the reading, or 100 °C without one, smoothed for custom profiles |
+| `update_cooler_temperature()` | the smoothing, once per cycle |
+| `has_slept()`, `restore_after_sleep()` | notice that the computer slept, and apply the current choice again |
+| `monitor_cpu_temperature()` | the daemon loop: serve clients, read, restore after sleep, retry, push to the AIO |
 | `set_fan_mode()`, `apply_curves()` | HID reports `0x40`/`0x41` that apply a mode or profile |
 
 Constants worth knowing: `CONTROL_DIR`, `CONTROL_SOCK` and `CONTROL_GROUP` at
